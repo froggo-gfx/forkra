@@ -619,10 +619,15 @@ export class VarPackedPath {
     }
   }
 
-  *iterHandles() {
+  // `skipContours` hides whole contours.
+  *iterHandles(skipContours = null) {
     let startPoint = 0;
-    for (const contour of this.contourInfo) {
+    for (const [contourIndex, contour] of enumerate(this.contourInfo)) {
       const endPoint = contour.endPoint;
+      if (skipContours?.has(contourIndex)) {
+        startPoint = endPoint + 1;
+        continue;
+      }
       let prevIndex = contour.isClosed ? endPoint : startPoint;
       for (
         let nextIndex = startPoint + (contour.isClosed ? 0 : 1);
@@ -667,8 +672,14 @@ export class VarPackedPath {
   }
 
   copy() {
-    return new this.constructor(
-      this.coordinates.copy(),
+    // coordinates may be a Proxy that does not forward copy() to the underlying VarArray.
+    const coordinatesCopy =
+      typeof this.coordinates.copy === "function"
+        ? this.coordinates.copy()
+        : this.coordinates.slice();
+
+    return new VarPackedPath(
+      coordinatesCopy,
       this.pointTypes.slice(),
       this.contourInfo.map((item) => {
         return { ...item };

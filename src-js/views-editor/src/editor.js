@@ -1,13 +1,19 @@
+import ComponentAxesOverlay from "./component-axes-overlay.js";
+import PointInfoOverlay from "./point-info-overlay.js";
+import PointerModesPanel from "./pointer-modes-panel.js";
 import {
   doPerformAction,
+  eventMatchesActionShortCut,
   getActionIdentifierFromKeyEvent,
   registerAction,
   registerActionCallbacks,
+  registerActionInfo,
 } from "@fontra/core/actions.js";
 import { Backend } from "@fontra/core/backend-api.js";
 import { CanvasController } from "@fontra/core/canvas-controller.js";
 import { recordChanges } from "@fontra/core/change-recorder.js";
 import { applyChange } from "@fontra/core/changes.js";
+import { setDesktopPreference } from "@fontra/core/desktop-settings.js";
 import { FontController } from "@fontra/core/font-controller.js";
 import { makeFontraMenuBar } from "@fontra/core/fontra-menus.js";
 import { staticGlyphToGLIF } from "@fontra/core/glyph-glif.js";
@@ -33,19 +39,32 @@ import {
 } from "@fontra/core/rectangle.ts";
 import { SceneView } from "@fontra/core/scene-view.js";
 import { isSuperset } from "@fontra/core/set-ops.js";
+import {
+  RIBBON_SOURCE_DEFAULT_KEYS,
+  allocateRibbonIds,
+  deleteRibbonPoints,
+  getRibbonContour,
+  getRibbonData,
+  getRibbonPoint,
+  resolveEffectiveSourceRibbonDefault,
+} from "@fontra/core/ribbon-model.js";
 import { themeController } from "@fontra/core/theme-settings.js";
 import { getDecomposedIdentity } from "@fontra/core/transform.js";
 import { labeledCheckbox, labeledTextInput, pickFile } from "@fontra/core/ui-utils.js";
 import {
   commandKeyProperty,
   deepCopyObject,
+  dumpURLFragment,
   enumerate,
   eventIsCausedByWritingURLFragment,
   fetchJSON,
+  fieldStopsWithin,
   filterObject,
   hyphenatedToCamelCase,
   hyphenatedToLabel,
+  findNestedActiveElement,
   isActiveElementTypeable,
+  isElementTypeable,
   isObjectEmpty,
   loadURLFragment,
   makeUPlusStringFromCodePoint,
@@ -57,6 +76,7 @@ import {
   readFromClipboard,
   reversed,
   scheduleCalls,
+  sleepAsync,
   unionIndexSets,
   writeObjectToURLFragment,
   writeToClipboard,
@@ -66,27 +86,57 @@ import { StaticGlyph, VariableGlyph, copyComponent } from "@fontra/core/var-glyp
 import { locationToString, makeSparseLocation } from "@fontra/core/var-model.js";
 import { VarPackedPath, joinPaths } from "@fontra/core/var-path.js";
 import "@fontra/web-components/inline-svg.js";
-import { MenuItemDivider, showMenu } from "@fontra/web-components/menu-panel.js";
+import {
+  MenuItemDivider,
+  menuItemHeading,
+  showMenu,
+} from "@fontra/web-components/menu-panel.js";
 import { dialog, dialogSetup, message } from "@fontra/web-components/modal-dialog.js";
 import { loadPlugins } from "@fontra/core/plugins.js";
+import { parseSplitInfo } from "./canvas-split-model.js";
+import { CanvasSplit } from "./canvas-split.js";
 import { CJKDesignFrame } from "./cjk-design-frame.js";
+import {
+  componentCountOf,
+  recordComponentDelete,
+  recordComponentInsert,
+  selectedComponentIndices,
+} from "./composition-editing.js";
 import { HandTool } from "./edit-tools-hand.js";
 import { KnifeTool } from "./edit-tools-knife.js";
+import { MarkerTool } from "./edit-tools-marker.js";
 import { MetricsTool } from "./edit-tools-metrics.js";
 import { PenTool } from "./edit-tools-pen.js";
 import { PointerTools } from "./edit-tools-pointer.js";
 import { PowerRulerTool } from "./edit-tools-power-ruler.js";
 import { ShapeTool } from "./edit-tools-shape.js";
+import { RibbonPenTool } from "./edit-tools-ribbon.js";
+import { deleteMarkers } from "./marker-editing.js";
 import {
   SceneController,
   numQuadraticOffCurvePointsOptions,
   persistentSceneSettingsKeys,
 } from "./scene-controller.js";
 import { MIN_SIDEBAR_WIDTH, Sidebar } from "./sidebar.js";
+import { coupleGeneratedGizmoSettings } from "./tunni-gizmos.js";
+import {
+  applyGeneratedContourRemap,
+  computeGeneratedContourRemap,
+  editRibbon,
+  makeRibbonPointKey,
+  parseRibbonPointKey,
+  resolveRibbonAddressAcrossLayers,
+  setRibbonGenerationOptionsReader,
+} from "./ribbon-editing.js";
+import "./visualization-layer-composition.js";
 import {
   allGlyphsCleanVisualizationLayerDefinition,
   visualizationLayerDefinitions,
 } from "./visualization-layer-definitions.js";
+import "./visualization-layer-letterspacer.js";
+import "./visualization-layer-markers.js";
+import "./visualization-layer-ribbon.js";
+import "./visualization-layer-snapping.js";
 import { VisualizationContext, VisualizationLayers } from "./visualization-layers.js";
 
 import { applicationSettingsController } from "@fontra/core/application-settings.js";
@@ -98,17 +148,51 @@ import {
 import { subVectors } from "@fontra/core/vector.js";
 import { ViewController } from "@fontra/core/view-controller.js";
 import CharactersGlyphsPanel from "./panel-characters-glyphs.js";
-import DesignspaceNavigationPanel from "./panel-designspace-navigation.js";
-import GlyphNotePanel from "./panel-glyph-note.js";
+import DebugPanel from "./panel-debug.js";
+import DesignspaceNavigationPanel, {
+  makeGizmoHandlesControl,
+} from "./panel-designspace-navigation.js";
 import GlyphSearchPanel from "./panel-glyph-search.js";
+import MarkersPanel from "./panel-markers.js";
 import ReferenceFontPanel from "./panel-reference-font.js";
 import RelatedGlyphsPanel from "./panel-related-glyphs.js";
-import SelectionInfoPanel from "./panel-selection-info.js";
+import SelectionInfoPanel, {
+  glyphHasAnyMetricsKey,
+  MARGIN_SETTERS,
+  resolveMetricsKeysForGlyph,
+} from "./panel-selection-info.js";
+import SelectionPanel from "./panel-selection.js";
+import PresetsPanel from "./panel-presets.js";
 import TextEntryPanel from "./panel-text-entry.js";
-import TransformationPanel from "./panel-transformation.js";
 import Panel from "./panel.js";
 
 const MIN_CANVAS_SPACE = 200;
+
+function panelOfEvent(event) {
+  return (
+    event
+      .composedPath()
+      .find((element) => element.classList?.contains("sidebar-content")) ?? null
+  );
+}
+
+function panelOfNode(node) {
+  for (; node; node = node.parentNode || node.host) {
+    if (node.classList?.contains("sidebar-content")) {
+      return node;
+    }
+  }
+  return null;
+}
+
+// Fields take typing, selects arrow keys, and elements with their own tab stop handle their keys.
+function keepsKeyboard(element) {
+  return (
+    isElementTypeable(element) ||
+    element instanceof HTMLSelectElement ||
+    (!!element?.hasAttribute?.("tabindex") && element.tabIndex >= 0)
+  );
+}
 
 const PASTE_BEHAVIOR_REPLACE = "replace";
 const PASTE_BEHAVIOR_ADD = "add";
@@ -116,6 +200,23 @@ const PASTE_BEHAVIOR_ADD = "add";
 export class EditorController extends ViewController {
   static titlePattern(displayName) {
     return `Glyph Editor — ${displayName}`;
+  }
+
+  documentTitle() {
+    // Tab title leads with the selected glyph; a split canvas lists each pane's ("A | B").
+    const splitNames = this.canvasSplit?.glyphNames() ?? [];
+    const glyphName = splitNames.length
+      ? splitNames.join(" | ")
+      : this.sceneSettings?.selectedGlyphName;
+    const title = super.documentTitle();
+    return glyphName ? `${glyphName} — ${title}` : title;
+  }
+
+  afterStart() {
+    super.afterStart();
+    this.sceneSettingsController.addKeyListener("selectedGlyphName", () =>
+      this.updateDocumentTitle()
+    );
   }
 
   constructor(font, projectIdentifier) {
@@ -156,6 +257,7 @@ export class EditorController extends ViewController {
       this.visualizationLayers.toggle(event.key, event.newValue);
       this.canvasController.requestUpdate();
     }, true);
+    coupleGeneratedGizmoSettings(this.visualizationLayersSettings);
 
     this.sceneController = new SceneController(
       this.fontController,
@@ -163,6 +265,7 @@ export class EditorController extends ViewController {
       applicationSettingsController,
       this.visualizationLayersSettings
     );
+    this.sceneController.setupGlyphEditingActions();
 
     this.sceneSettingsController = this.sceneController.sceneSettingsController;
     this.sceneSettings = this.sceneSettingsController.model;
@@ -179,6 +282,27 @@ export class EditorController extends ViewController {
         }
       }
     );
+
+    // Read at regeneration, so master and option changes apply on the next edit.
+    setRibbonGenerationOptionsReader(() => {
+      const location =
+        this.sceneSettings?.fontLocationSourceMapped ||
+        this.sceneSettings?.fontLocationSource ||
+        {};
+      return {
+        serifUnitsMode: resolveEffectiveSourceRibbonDefault(
+          this.fontController,
+          location,
+          RIBBON_SOURCE_DEFAULT_KEYS.SERIF_UNITS_MODE
+        ),
+        removeCollapsedPoints:
+          applicationSettingsController.model.ribbonRemoveCollapsedPoints === true,
+        simplifyEasing:
+          applicationSettingsController.model.ribbonSimplifyEasing === true,
+        terminalAutoTurn:
+          applicationSettingsController.model.ribbonTerminalAutoTurn !== false,
+      };
+    });
 
     this.cjkDesignFrame = new CJKDesignFrame(this);
 
@@ -235,14 +359,17 @@ export class EditorController extends ViewController {
       this.showDialogNewGlyph()
     );
 
+    this.canvasSplit = new CanvasSplit(this);
+
     this.sidebars = [];
     this.currentPointerPosition = { x: 0, y: 0 };
 
     this.initSidebars();
     this.initTools();
     this.initActions();
-    this.initTopBar();
+    // The top bar publishes desktop menus immediately.
     this.initContextMenuItems();
+    this.initTopBar();
     this.initMiniConsole();
 
     // If a stored active panel is not a plug-in, we can restore it before the plug-ins
@@ -280,10 +407,18 @@ export class EditorController extends ViewController {
     );
     window.addEventListener("keydown", (event) => this.keyDownHandler(event));
     window.addEventListener("keyup", (event) => this.keyUpHandler(event));
-
+    this.setupPanelFocusReturn();
+    // A key released while unfocused never arrives, so blur ends the Space hand too (on Windows an Alt tap moves focus to the menu).
+    window.addEventListener("blur", () => this.endSpaceHand());
     this.canvasController.canvas.addEventListener("pointerdown", (event) =>
       this.pointerDownHandler(event)
     );
+    this.canvasController.canvas.parentElement.addEventListener(
+      "mousedown",
+      (event) => this.previewMouseDown(event),
+      { capture: true }
+    );
+    this.updateLiveSceneView();
     this.canvasController.canvas.addEventListener("pointerup", (event) =>
       this.pointerUpHandler(event)
     );
@@ -589,6 +724,13 @@ export class EditorController extends ViewController {
         () => this.addBackgroundImageFromFileSystem(),
         () => this.canPlaceBackgroundImage()
       );
+
+      registerAction(
+        "action.glyph.update-all-metrics",
+        { topic },
+        () => this.doUpdateAllMetrics(),
+        () => !this.fontController.readOnly
+      );
     }
 
     {
@@ -616,6 +758,28 @@ export class EditorController extends ViewController {
             () => this.toggleSidebar(panelIdentifier, true)
           );
         });
+
+      for (const [side, baseKey] of [
+        ["left", "u"],
+        ["right", "i"],
+      ]) {
+        registerAction(
+          `action.sidebars.focus.${side}`,
+          {
+            topic,
+            titleKey: `action.sidebars.focus.${side}`,
+            defaultShortCuts: [{ baseKey, shiftKey: true }],
+          },
+          () => {
+            const panel = document.querySelector(
+              `.sidebar-container.${side}.visible > .sidebar-content.selected`
+            );
+            const field = panel && fieldStopsWithin(panel)[0];
+            field?.focus();
+            field?.select?.();
+          }
+        );
+      }
     }
 
     {
@@ -653,17 +817,136 @@ export class EditorController extends ViewController {
         topic: "0020-action-topics.menu.view",
         titleKey: "canvas.clean-view-and-hand-tool",
         // A little hack so we match any modifier combinations,
-        // effectively ignoring the modifier
-        defaultShortCuts: [...range(1 << 4)].map((i) => ({
-          baseKey: "Space",
-          altKey: !!(i & 0x01),
-          shiftKey: !!(i & 0x02),
-          metaKey: !!(i & 0x04),
-          ctrlKey: !!(i & 0x08),
-        })),
+        // Shift is excluded: Shift+Space toggles the split preview.
+        defaultShortCuts: [...range(1 << 4)]
+          .filter((i) => i !== 0x02)
+          .map((i) => ({
+            baseKey: "Space",
+            altKey: !!(i & 0x01),
+            shiftKey: !!(i & 0x02),
+            metaKey: !!(i & 0x04),
+            ctrlKey: !!(i & 0x08),
+          })),
       },
       (event) => this.enterCleanViewAndHandTool(event)
     );
+
+    registerAction(
+      "action.canvas.toggle-pane-preview",
+      {
+        topic: "0020-action-topics.menu.view",
+        titleKey: "canvas.toggle-pane-preview",
+        defaultShortCuts: [{ baseKey: "Space", shiftKey: true }],
+      },
+      (event) => {
+        if (!event?.repeat) {
+          this.canvasSplit.togglePreview();
+        }
+      }
+    );
+
+    {
+      const topic = "0020-action-topics.menu.view";
+
+      registerAction(
+        "action.canvas.split",
+        {
+          topic,
+          titleKey: "canvas.split",
+          defaultShortCuts: [
+            { baseKey: "l", commandKey: true, shiftKey: true, altKey: true },
+          ],
+        },
+        () => this.canvasSplit.toggle(),
+        null,
+        () => (this.canvasSplit.isSplit ? "canvas.unsplit" : "canvas.split")
+      );
+
+      registerAction(
+        "action.canvas.separate-pane",
+        { topic, titleKey: "canvas.separate-pane" },
+        () => this.canvasSplit.separateTargetPane(),
+        () => this.canvasSplit.canSeparatePane()
+      );
+
+      registerAction(
+        "action.canvas.close-pane",
+        { topic, titleKey: "canvas.close-pane" },
+        () => this.canvasSplit.closeTargetPane(),
+        () => this.canvasSplit.isSplit
+      );
+
+      registerAction(
+        "action.canvas.pane-font-overview",
+        { topic, titleKey: "canvas.pane-font-overview" },
+        () => this.canvasSplit.showOverviewInTargetPane(),
+        () => this.canvasSplit.canShowOverview()
+      );
+    }
+
+    {
+      const topic = "0055-action-topics.realtime-hotkeys";
+      registerActionInfo("action.realtime.measure", {
+        topic,
+        titleKey: "shortcuts.realtime.measure",
+        defaultShortCuts: [{ baseKey: "q" }],
+      });
+      registerActionInfo("action.realtime.measure-direct", {
+        topic,
+        titleKey: "shortcuts.realtime.measure-direct",
+        defaultShortCuts: [{ baseKey: "q", altKey: true }],
+      });
+      registerActionInfo("action.realtime.edge-point-tangent", {
+        topic,
+        titleKey: "shortcuts.realtime.edge-point-tangent",
+        defaultShortCuts: [{ baseKey: "z" }],
+      });
+      registerActionInfo("action.realtime.fixed-edge-point", {
+        topic,
+        titleKey: "shortcuts.realtime.fixed-edge-point",
+        defaultShortCuts: [{ baseKey: "d" }],
+      });
+      registerActionInfo("action.realtime.fixed-edge-point-compress", {
+        topic,
+        titleKey: "shortcuts.realtime.fixed-edge-point-compress",
+        defaultShortCuts: [{ baseKey: "s" }],
+      });
+      registerActionInfo("action.realtime.independent-edge-point", {
+        topic,
+        titleKey: "shortcuts.realtime.independent-edge-point",
+        defaultShortCuts: [{ baseKey: "a" }],
+      });
+      registerActionInfo("action.realtime.snap-diagonals-only", {
+        topic,
+        titleKey: "shortcuts.realtime.snap-diagonals-only",
+        defaultShortCuts: [{ baseKey: "r" }],
+      });
+      registerActionInfo("action.realtime.snap-curvature-only", {
+        topic,
+        titleKey: "shortcuts.realtime.snap-curvature-only",
+        defaultShortCuts: [{ baseKey: "t" }],
+      });
+      registerActionInfo("action.realtime.tension-aware", {
+        topic,
+        titleKey: "shortcuts.realtime.tension-aware",
+        defaultShortCuts: [{ baseKey: "x" }],
+      });
+      registerActionInfo("action.realtime.power-tension-aware", {
+        topic,
+        titleKey: "shortcuts.realtime.power-tension-aware",
+        defaultShortCuts: [{ baseKey: "c" }],
+      });
+      registerActionInfo("action.realtime.point-slide", {
+        topic,
+        titleKey: "shortcuts.realtime.point-slide",
+        defaultShortCuts: [{ baseKey: "v" }],
+      });
+      registerActionInfo("action.realtime.handle-length", {
+        topic,
+        titleKey: "shortcuts.realtime.handle-length",
+        defaultShortCuts: [{ baseKey: "b" }],
+      });
+    }
 
     {
       const topic = "0060-action-topics.glyph-editor-appearance";
@@ -717,7 +1000,23 @@ export class EditorController extends ViewController {
   }
 
   getEditMenuItems() {
-    return this.basicContextMenuItems;
+    const settings = applicationSettingsController.model;
+    return [
+      ...this.basicContextMenuItems,
+      MenuItemDivider,
+      {
+        title: translate("action.simplify-contour.title"),
+        getItems: () => [
+          {
+            title: translate("action.simplify-contour.masters-together"),
+            checked: settings.simplifyMastersTogether !== false,
+            callback: () =>
+              (settings.simplifyMastersTogether =
+                settings.simplifyMastersTogether === false),
+          },
+        ],
+      },
+    ];
   }
 
   getViewMenuItems() {
@@ -725,6 +1024,9 @@ export class EditorController extends ViewController {
       { actionIdentifier: "action.zoom-in" },
       { actionIdentifier: "action.zoom-out" },
       { actionIdentifier: "action.zoom-fit-selection" },
+      MenuItemDivider,
+      { actionIdentifier: "action.canvas.split" },
+      { actionIdentifier: "action.canvas.toggle-pane-preview" },
     ];
 
     if (typeof this.sceneModel.selectedGlyph !== "undefined") {
@@ -760,7 +1062,10 @@ export class EditorController extends ViewController {
       { actionIdentifier: "action.glyph.delete-source" },
       { actionIdentifier: "action.glyph.edit-glyph-axes" },
       MenuItemDivider,
-      ...this.glyphEditContextMenuItems,
+      { actionIdentifier: "action.glyph.update-all-metrics" },
+      MenuItemDivider,
+      ...this.objectsContextMenuItems,
+      ...Object.values(this.sceneController.getContextMenuSections()).flat(),
     ];
   }
 
@@ -768,7 +1073,11 @@ export class EditorController extends ViewController {
     // Restore the sidebar selection/visible state from localStorage.
     const panelName = localStorage.getItem(`fontra-selected-sidebar-${sidebarName}`);
     if (panelName) {
-      this.toggleSidebar(panelName, false);
+      // Legacy panel id from before the rename.
+      this.toggleSidebar(
+        panelName === "ribbon-settings" ? "presets" : panelName,
+        false
+      );
     }
   }
 
@@ -812,6 +1121,7 @@ export class EditorController extends ViewController {
     // Delay a tiny amount to account for a delay in the sidebars being set up,
     // which affects the available viewBox
     setTimeout(() => this.setupFromWindowLocation(), 20);
+    this.buildLazyPanelsWhenIdle();
   }
 
   getSubscriptionPatterns() {
@@ -937,11 +1247,13 @@ export class EditorController extends ViewController {
     const editToolClasses = [
       PointerTools,
       PenTool,
+      RibbonPenTool,
       KnifeTool,
       ShapeTool,
-      MetricsTool,
       PowerRulerTool,
+      MarkerTool,
       HandTool,
+      MetricsTool,
     ];
 
     for (const editToolClass of editToolClasses) {
@@ -950,9 +1262,12 @@ export class EditorController extends ViewController {
 
     this.setSelectedTool("pointer-tool");
 
-    for (const zoomElement of document.querySelectorAll("#zoom-tools > .tool-button")) {
+    for (const zoomElement of document.querySelectorAll(
+      "#zoom-tools > .toolbar-select"
+    )) {
       const toolIdentifier = zoomElement.dataset.tool;
-      zoomElement.title = translate(toolIdentifier);
+      zoomElement.dataset.tooltip = translate(toolIdentifier);
+      zoomElement.dataset.tooltipaction = `action.${toolIdentifier}`;
       zoomElement.onclick = () => {
         switch (toolIdentifier) {
           case "zoom-in":
@@ -1000,7 +1315,7 @@ export class EditorController extends ViewController {
         html.div({
           "id": wrapperID,
           "data-tool": tool.identifier,
-          "class": "tool-button multi-tool",
+          "class": "toolbar-select multi-tool",
         })
       );
     } else {
@@ -1013,13 +1328,15 @@ export class EditorController extends ViewController {
       const toolButton = html.div(
         {
           "class":
-            wrapperID === "edit-tools" ? "tool-button selected" : "subtool-button",
+            wrapperID === "edit-tools" ? "toolbar-select selected" : "toolbar-select",
           "data-tool": tool.identifier,
-          "title": translate("editor." + tool.identifier),
+          "data-tooltip": translate("editor." + tool.identifier),
+          "data-tooltipaction": `actions.tools.${tool.identifier}`,
+          "data-tooltipposition": index ? "right" : "bottom",
         },
         [
           html.createDomElement("inline-svg", {
-            class: "tool-icon",
+            class: "toolbar-icon",
             src: tool.iconPath,
           }),
         ]
@@ -1051,6 +1368,8 @@ export class EditorController extends ViewController {
           this._multiToolMouseDownTimer = (withTimeOut ? setTimeout : noTimeout)(() => {
             // Show sub tools
             for (const child of editToolsElement.children) {
+              // Tooltips open right so they do not cover the subtools; reset in collapseSubTools().
+              child.dataset["tooltipposition"] = "right";
               child.style.visibility = "visible";
             }
             window.addEventListener("mousedown", globalListener);
@@ -1091,14 +1410,35 @@ export class EditorController extends ViewController {
     this.addSidebar(new Sidebar("left"));
     this.addSidebar(new Sidebar("right"));
     this.addSidebarPanel(new TextEntryPanel(this), "left");
-    this.addSidebarPanel(new GlyphSearchPanel(this), "left");
-    this.addSidebarPanel(new DesignspaceNavigationPanel(this), "left");
+    this.addLazySidebarPanel(GlyphSearchPanel, "left");
+    const designspacePanel = new DesignspaceNavigationPanel(this);
+    this.addSidebarPanel(designspacePanel, "left");
     this.addSidebarPanel(new ReferenceFontPanel(this), "left");
-    this.addSidebarPanel(new SelectionInfoPanel(this), "right");
-    this.addSidebarPanel(new TransformationPanel(this), "right");
-    this.addSidebarPanel(new GlyphNotePanel(this), "right");
-    this.addSidebarPanel(new RelatedGlyphsPanel(this), "right");
-    this.addSidebarPanel(new CharactersGlyphsPanel(this), "right");
+    this.addSidebarPanel(
+      new DebugPanel(
+        this,
+        designspacePanel.visualAccordion,
+        designspacePanel.debugAccordion
+      ),
+      "left"
+    );
+    this.addLazySidebarPanel(SelectionInfoPanel, "right");
+    // Built now: it registers menu actions.
+    this.addSidebarPanel(new SelectionPanel(this), "right");
+    this.addLazySidebarPanel(PresetsPanel, "right");
+    this.addLazySidebarPanel(MarkersPanel, "right");
+    this.addLazySidebarPanel(RelatedGlyphsPanel, "right");
+    this.addLazySidebarPanel(CharactersGlyphsPanel, "right");
+
+    document
+      .querySelector("#canvas-corner-top-left")
+      .appendChild(makeGizmoHandlesControl(this.visualizationLayersSettings));
+
+    new PointInfoOverlay(this.sceneController, document.querySelector("#point-info"));
+    new ComponentAxesOverlay(
+      this.sceneController,
+      document.querySelector("#component-axes")
+    );
 
     // Upon reload, the "animating" class may still be set (why?), so remove it
     for (const sidebarContainer of document.querySelectorAll(".sidebar-container")) {
@@ -1144,7 +1484,7 @@ export class EditorController extends ViewController {
       );
     }
 
-    if (sidebar.panelIdentifiers.includes(panelElement.name)) {
+    if (sidebar.panelIdentifiers.includes(panelElement.identifier)) {
       throw new Error(
         `Panel "${panelElement.identifier}" in "${sidebarName}" sidebar exists.`
       );
@@ -1153,7 +1493,7 @@ export class EditorController extends ViewController {
     sidebar.addPanel(panelElement);
 
     const tabElement = document.querySelector(
-      `.sidebar-tab[data-sidebar-name="${panelElement.identifier}"]`
+      `.tab-pane-tab[data-sidebar-name="${panelElement.identifier}"]`
     );
 
     tabElement.addEventListener("click", () => {
@@ -1161,7 +1501,34 @@ export class EditorController extends ViewController {
     });
   }
 
+  // Display-only panels are built on first show or when idle (buildLazyPanelsWhenIdle).
+  addLazySidebarPanel(PanelClass, sidebarName) {
+    this.addSidebarPanel(PanelClass, sidebarName);
+    (this._lazyPanels ??= new Map()).set(PanelClass.identifier, PanelClass);
+  }
+
+  _buildPanel(panelName) {
+    const PanelClass = this._lazyPanels?.get(panelName);
+    if (PanelClass) {
+      this._lazyPanels.delete(panelName);
+      this.sidebars
+        .find((sidebar) => sidebar.panelIdentifiers.includes(panelName))
+        .fillPanel(new PanelClass(this));
+    }
+  }
+
+  buildLazyPanelsWhenIdle() {
+    requestIdleCallback(() => {
+      const [panelName] = this._lazyPanels?.keys() ?? [];
+      if (panelName) {
+        this._buildPanel(panelName);
+        this.buildLazyPanelsWhenIdle();
+      }
+    });
+  }
+
   getSidebarPanel(panelName) {
+    this._buildPanel(panelName);
     return document.querySelector(`.sidebar-content[data-sidebar-name="${panelName}"]`)
       .children[0];
   }
@@ -1173,8 +1540,9 @@ export class EditorController extends ViewController {
     if (!sidebar) {
       return;
     }
+    this._buildPanel(panelName);
     const onOff = sidebar.toggle(panelName);
-    localStorage.setItem(
+    setDesktopPreference(
       `fontra-selected-sidebar-${sidebar.identifier}`,
       onOff ? panelName : ""
     );
@@ -1212,7 +1580,7 @@ export class EditorController extends ViewController {
     let selectedToolIdentifier = toolIdentifier;
 
     for (const editToolItem of document.querySelectorAll(
-      "#edit-tools > .tool-button"
+      "#edit-tools > .toolbar-select"
     )) {
       let shouldSelect = editToolItem.dataset.tool === toolIdentifier;
 
@@ -1235,6 +1603,10 @@ export class EditorController extends ViewController {
     }
     this.sceneController.setSelectedTool(this.tools[selectedToolIdentifier]);
     this.selectedToolIdentifier = selectedToolIdentifier;
+    this.pointerModesPanel ??= new PointerModesPanel(
+      this.sceneController,
+      document.querySelector("#pointer-modes")
+    );
   }
 
   getPenTool() {
@@ -1243,7 +1615,7 @@ export class EditorController extends ViewController {
 
   getToolIdentifierFromMultiTool(toolIdentifier) {
     for (const editToolItem of document.querySelectorAll(
-      "#edit-tools > .tool-button"
+      "#edit-tools > .toolbar-select"
     )) {
       if (
         editToolItem.classList.contains("multi-tool") &&
@@ -1260,6 +1632,7 @@ export class EditorController extends ViewController {
     this.visualizationLayers.darkTheme = this.isThemeDark;
     this.cleanGlyphsLayers.darkTheme = this.isThemeDark;
     this.canvasController.requestUpdate();
+    this.canvasSplit?.themeChanged();
   }
 
   get isThemeDark() {
@@ -1279,39 +1652,34 @@ export class EditorController extends ViewController {
   async doubleClickedComponentsCallback(event) {
     const glyphController = await this.sceneModel.getSelectedStaticGlyphController();
     const instance = glyphController.instance;
-
-    const compoStrings = this.sceneController.doubleClickedComponentIndices.map(
-      (componentIndex) =>
-        `${instance.components[componentIndex].name} (#${componentIndex})`
+    const glyphNames = this.sceneController.doubleClickedComponentIndices.map(
+      (componentIndex) => instance.components[componentIndex].name
     );
-    const result = await dialog(
-      `Would you like to add the selected component${
-        compoStrings.length != 1 ? "s" : ""
-      } to the text string?`,
-      compoStrings.join("\n"),
-      [
-        { title: "Cancel", isCancelButton: true },
-        { title: "Add", isDefaultButton: true },
-      ]
-    );
-    if (!result) {
-      // User cancelled
+    if (!glyphNames.length) {
       return;
     }
 
-    const glyphLocations = {};
-    const glyphInfos = [];
-
-    for (const componentIndex of this.sceneController.doubleClickedComponentIndices) {
-      const glyphName = instance.components[componentIndex].name;
-      const location = instance.components[componentIndex].location;
-      if (location) {
-        glyphLocations[glyphName] = location;
-      }
-      glyphInfos.push(this.sceneController.glyphInfoFromGlyphName(glyphName));
+    const viewInfo = this.sceneController.getViewInfoFromSceneSettings();
+    for (const key of [
+      "viewBox",
+      "selection",
+      "substituteGlyphName",
+      "editLayerName",
+      "editingLayers",
+    ]) {
+      delete viewInfo[key];
     }
-    this.sceneController.updateGlyphLocations(glyphLocations);
-    this.insertGlyphInfos(glyphInfos, 1, true);
+    viewInfo.text = glyphNames
+      .map((glyphName) => {
+        const { character } = this.sceneController.glyphInfoFromGlyphName(glyphName);
+        return character ? (character === "/" ? "//" : character) : `/${glyphName} `;
+      })
+      .join("");
+    viewInfo.selectedGlyph = { lineIndex: 0, glyphIndex: 0, isEditing: true };
+
+    const url = new URL(window.location);
+    url.hash = dumpURLFragment(viewInfo);
+    window.open(url.toString());
   }
 
   async insertGlyphInfos(glyphInfos, where = 0, select = false) {
@@ -1436,19 +1804,15 @@ export class EditorController extends ViewController {
       actionIdentifier: "action.select-none",
     });
 
-    this.glyphEditContextMenuItems = [];
+    this.objectsContextMenuItems = [
+      { actionIdentifier: "action.add-component" },
+      { actionIdentifier: "action.add-anchor" },
+      { actionIdentifier: "action.add-guideline" },
+      { actionIdentifier: "action.add-guideline-between-points" },
+      { actionIdentifier: "action.lock-guideline" },
+    ];
 
-    this.glyphEditContextMenuItems.push({ actionIdentifier: "action.add-component" });
-    this.glyphEditContextMenuItems.push({ actionIdentifier: "action.add-anchor" });
-    this.glyphEditContextMenuItems.push({ actionIdentifier: "action.add-guideline" });
-    this.glyphEditContextMenuItems.push({
-      actionIdentifier: "action.add-guideline-between-points",
-    });
-
-    this.glyphEditContextMenuItems.push({ actionIdentifier: "action.lock-guideline" });
-
-    this.glyphEditContextMenuItems.push(...this.sceneController.getContextMenuItems());
-
+    // Glyph commands for the top bar's View menu (not in the canvas menu).
     this.glyphSelectedContextMenuItems = [];
 
     this.glyphSelectedContextMenuItems.push({
@@ -1481,7 +1845,138 @@ export class EditorController extends ViewController {
     });
   }
 
+  // The canvas reclaims the keyboard when a panel releases it; text fields keep it until Enter or Escape, lists for their arrows.
+  setupPanelFocusReturn() {
+    let returnAfterPointer = false;
+    let activeAtPointerDown = null;
+    window.addEventListener(
+      "pointerdown",
+      (event) => {
+        returnAfterPointer =
+          !!panelOfEvent(event) &&
+          !event
+            .composedPath()
+            .some((element) => element instanceof Element && keepsKeyboard(element));
+        activeAtPointerDown = findNestedActiveElement(document.activeElement);
+      },
+      { capture: true }
+    );
+    window.addEventListener(
+      "pointerup",
+      () => {
+        if (!returnAfterPointer) {
+          return;
+        }
+        returnAfterPointer = false;
+        // After the following click, which may legitimately take focus.
+        setTimeout(() => {
+          const active = findNestedActiveElement(document.activeElement);
+          const tookFocus = active !== activeAtPointerDown && keepsKeyboard(active);
+          if ((active === document.body || panelOfNode(active)) && !tookFocus) {
+            this.canvasController.canvas.focus();
+          }
+        });
+      },
+      { capture: true }
+    );
+    window.addEventListener("focusin", (event) => {
+      const target = event.composedPath()[0];
+      if (isElementTypeable(target)) {
+        this._panelFieldOnFocus = { target, value: target.value };
+      }
+    });
+  }
+
+  // Enter commits, Escape abandons, both return the keyboard. Tab cycles the panel's fields.
+  handlePanelFieldKey(event) {
+    const target = event.composedPath()[0];
+    // Undo is refused while a field has the keyboard; with nothing typed, release the keyboard and let the editor undo.
+    if (
+      (eventMatchesActionShortCut("action.undo", event) ||
+        eventMatchesActionShortCut("action.redo", event)) &&
+      isElementTypeable(target) &&
+      panelOfEvent(event) &&
+      this._panelFieldOnFocus?.target === target &&
+      this._panelFieldOnFocus.value === target.value
+    ) {
+      this.canvasController.canvas.focus();
+      return false;
+    }
+    if (
+      event.ctrlKey ||
+      event.metaKey ||
+      event.altKey ||
+      !isElementTypeable(target) ||
+      target instanceof HTMLTextAreaElement ||
+      target.isContentEditable
+    ) {
+      return false;
+    }
+    const panel = panelOfEvent(event);
+    if (!panel) {
+      return false;
+    }
+    if (event.key === "Tab") {
+      const fields = fieldStopsWithin(panel).filter(
+        (field) => field === target || !field.contains(target)
+      );
+      const index = fields.indexOf(target);
+      if (index < 0) {
+        return false;
+      }
+      event.preventDefault();
+      const next = fields[modulo(index + (event.shiftKey ? -1 : 1), fields.length)];
+      next.focus();
+      next.select?.();
+      return true;
+    }
+    if (event.key === "Enter" && event.shiftKey) {
+      event.preventDefault();
+      // A compact field already applied on Enter; focusing its stop opens a new input.
+      const stop = event
+        .composedPath()
+        .find((element) => element.hasAttribute?.("data-field-stop"));
+      if (stop && !target.isConnected) {
+        stop.focus();
+      } else {
+        target.blur();
+        target.focus();
+        target.select?.();
+      }
+      return true;
+    }
+    if (event.key === "Enter" || event.key === "Escape") {
+      if (
+        event.key === "Escape" &&
+        this._panelFieldOnFocus?.target === target &&
+        "value" in target
+      ) {
+        target.value = this._panelFieldOnFocus.value;
+      }
+      event.preventDefault();
+      // Blurring commits.
+      this.canvasController.canvas.focus();
+      return true;
+    }
+    return false;
+  }
+
   async keyDownHandler(event) {
+    // While Space holds the hand, Alt must not open the browser menu (the Space keyup would be lost).
+    if (event.key === "Alt" && this._handClaims.has("space")) {
+      event.preventDefault();
+    }
+    if (this.handlePanelFieldKey(event)) {
+      return;
+    }
+    // Esc in a field only leaves it.
+    if (
+      event.key === "Escape" &&
+      !event.defaultPrevented &&
+      !isElementTypeable(event.composedPath()[0])
+    ) {
+      this.doSelectAllNone(true);
+    }
     const actionIdentifier = getActionIdentifierFromKeyEvent(event);
     if (actionIdentifier) {
       this.sceneController.updateContextMenuState(null);
@@ -1547,7 +2042,15 @@ export class EditorController extends ViewController {
     let copyResult;
     await this.sceneController.editGlyphAndRecordChanges(
       (glyph) => {
+        // Attachments are positional: a cut removing components must move them in the same change.
+        const cutComponentIndices = selectedComponentIndices(
+          this.sceneController.selection
+        );
+        const componentCountBefore = componentCountOf(glyph);
         copyResult = this._prepareCopyOrCutLayers(glyph, true);
+        if (cutComponentIndices.length) {
+          recordComponentDelete(glyph, cutComponentIndices, componentCountBefore);
+        }
         this.sceneController.selection = new Set();
         return "Cut Selection"; // TODO: translation translate("action.edit-guideline");
       },
@@ -1556,12 +2059,14 @@ export class EditorController extends ViewController {
     );
 
     if (copyResult) {
-      const { layerGlyphs, flattenedPath, backgroundImageData } = copyResult;
+      const { layerGlyphs, flattenedPath, backgroundImageData, ribbonDataByLayer } =
+        copyResult;
       await this._writeLayersToClipboard(
         null,
         layerGlyphs,
         flattenedPath,
-        backgroundImageData
+        backgroundImageData,
+        ribbonDataByLayer
       );
     }
   }
@@ -1576,14 +2081,15 @@ export class EditorController extends ViewController {
     }
 
     if (this.sceneSettings.selectedGlyph.isEditing) {
-      const { layerGlyphs, flattenedPath, backgroundImageData } =
+      const { layerGlyphs, flattenedPath, backgroundImageData, ribbonDataByLayer } =
         this._prepareCopyOrCutLayers(undefined, false);
 
       await this._writeLayersToClipboard(
         null,
         layerGlyphs,
         flattenedPath,
-        backgroundImageData
+        backgroundImageData,
+        ribbonDataByLayer
       );
     } else {
       const positionedGlyph = this.sceneModel.getSelectedPositionedGlyph();
@@ -1604,7 +2110,8 @@ export class EditorController extends ViewController {
     varGlyph,
     layerGlyphs,
     flattenedPath,
-    backgroundImageData
+    backgroundImageData,
+    ribbonDataByLayer
   ) {
     if (!layerGlyphs?.length) {
       // nothing to do
@@ -1635,6 +2142,9 @@ export class EditorController extends ViewController {
       const resolvedImageData = await backgroundImageData;
       if (resolvedImageData && !isObjectEmpty(resolvedImageData)) {
         jsonObject.data.backgroundImageData = resolvedImageData;
+      }
+      if (ribbonDataByLayer && !isObjectEmpty(ribbonDataByLayer)) {
+        jsonObject.data.ribbonDataByLayer = ribbonDataByLayer;
       }
       return JSON.stringify(jsonObject);
     };
@@ -1710,13 +2220,24 @@ export class EditorController extends ViewController {
       }
     }
 
+    // Ribbon contours travel as a JSON sidecar; ids canonical in the edit layer, resolved elsewhere by ordinal.
+    const { ribbonPoint: ribbonPointKeys } = parseSelection(
+      this.sceneController.selection
+    );
+    const editingLayers = this.sceneController.getEditingLayerFromGlyphLayers(
+      varGlyph.layers
+    );
+    const editLayerName = this.sceneController.sceneSettings.editLayerName;
+    const referenceRibbonData = ribbonPointKeys?.length
+      ? getRibbonData(editingLayers[editLayerName] || Object.values(editingLayers)[0])
+      : null;
+
     const layerGlyphs = [];
     let flattenedPath;
     const backgroundImageData = {};
+    const ribbonDataByLayer = {};
 
-    for (const [layerName, layerGlyph] of Object.entries(
-      this.sceneController.getEditingLayerFromGlyphLayers(varGlyph.layers)
-    )) {
+    for (const [layerName, layerGlyph] of Object.entries(editingLayers)) {
       const copyResult = this._prepareCopyOrCut(layerGlyph, doCut, !flattenedPath);
       if (!copyResult.instance) {
         return;
@@ -1736,6 +2257,31 @@ export class EditorController extends ViewController {
           backgroundImageData[imageIdentifier] = bgImage.src;
         }
       }
+
+      if (referenceRibbonData) {
+        const ribbonData = getRibbonData(layerGlyph);
+        if (ribbonData?.contours?.length) {
+          const contourIds = new Set();
+          for (const key of ribbonPointKeys) {
+            const { contourId, pointId } = parseRibbonPointKey(key);
+            const address = resolveRibbonAddressAcrossLayers(
+              referenceRibbonData,
+              ribbonData,
+              contourId,
+              pointId
+            );
+            if (address) {
+              contourIds.add(address.contour.id);
+            }
+          }
+          const copiedContours = ribbonData.contours
+            .filter((contour) => contourIds.has(contour.id))
+            .map((contour) => structuredClone(contour));
+          if (copiedContours.length) {
+            ribbonDataByLayer[layerName] = { contours: copiedContours };
+          }
+        }
+      }
     }
     if (!layerGlyphs.length && !doCut) {
       const { instance, flattenedPath: instancePath } = this._prepareCopyOrCut(
@@ -1749,7 +2295,14 @@ export class EditorController extends ViewController {
       }
       layerGlyphs.push({ glyph: instance });
     }
-    return { layerGlyphs, flattenedPath, backgroundImageData };
+    return {
+      layerGlyphs,
+      flattenedPath,
+      backgroundImageData,
+      ribbonDataByLayer: isObjectEmpty(ribbonDataByLayer)
+        ? undefined
+        : ribbonDataByLayer,
+    };
   }
 
   _prepareCopyOrCut(editInstance, doCut = false, wantFlattenedPath = false) {
@@ -1798,7 +2351,14 @@ export class EditorController extends ViewController {
     let backgroundImage;
     const flattenedPathList = wantFlattenedPath ? [] : undefined;
     if (pointIndices) {
+      // Cutting can delete contours and shift generated indices; dry-run on a marked copy first.
+      const remap = doCut
+        ? computeGeneratedContourRemap(editInstance, (scratchPath) =>
+            filterPathByPointIndices(scratchPath, pointIndices, true)
+          )
+        : null;
       path = filterPathByPointIndices(editInstance.path, pointIndices, doCut);
+      applyGeneratedContourRemap(editInstance, remap);
       flattenedPathList?.push(path);
     }
     if (componentIndices) {
@@ -1863,8 +2423,13 @@ export class EditorController extends ViewController {
       return;
     }
 
-    let { pasteVarGlyph, pasteLayerGlyphs, sourceLocations, backgroundImageData } =
-      await this._unpackClipboard();
+    let {
+      pasteVarGlyph,
+      pasteLayerGlyphs,
+      sourceLocations,
+      backgroundImageData,
+      ribbonDataByLayer,
+    } = await this._unpackClipboard();
     if (!pasteVarGlyph && !pasteLayerGlyphs?.length) {
       await this._pasteClipboardImage();
       return;
@@ -1969,7 +2534,7 @@ export class EditorController extends ViewController {
       }
       backgroundImageData = adjustedBackgroundImageData;
 
-      await this._pasteLayerGlyphs(pasteLayerGlyphs);
+      await this._pasteLayerGlyphs(pasteLayerGlyphs, ribbonDataByLayer);
     }
 
     await this.fontController.writeBackgroundImages(backgroundImageData);
@@ -2002,6 +2567,7 @@ export class EditorController extends ViewController {
     let pasteVarGlyph;
     let sourceLocations;
     let backgroundImageData;
+    let ribbonDataByLayer;
 
     if (jsonString) {
       try {
@@ -2015,6 +2581,7 @@ export class EditorController extends ViewController {
             };
           });
           backgroundImageData = clipboardObject.data.backgroundImageData;
+          ribbonDataByLayer = clipboardObject.data.ribbonDataByLayer;
         } else if (clipboardObject.type === "fontra-variable-glyph") {
           pasteVarGlyph = VariableGlyph.fromObject(clipboardObject.data.variableGlyph);
           sourceLocations = clipboardObject.data.sourceLocations;
@@ -2035,7 +2602,13 @@ export class EditorController extends ViewController {
         pasteLayerGlyphs = [{ glyph }];
       }
     }
-    return { pasteVarGlyph, pasteLayerGlyphs, sourceLocations, backgroundImageData };
+    return {
+      pasteVarGlyph,
+      pasteLayerGlyphs,
+      sourceLocations,
+      backgroundImageData,
+      ribbonDataByLayer,
+    };
   }
 
   async _pasteClipboardImage() {
@@ -2105,8 +2678,12 @@ export class EditorController extends ViewController {
     );
   }
 
-  async _pasteLayerGlyphs(pasteLayerGlyphs) {
+  async _pasteLayerGlyphs(pasteLayerGlyphs, ribbonDataByLayer) {
     const defaultPasteGlyph = pasteLayerGlyphs[0].glyph;
+    // Layers without their own ribbon entry use the first copied layer's.
+    const defaultRibbonPaste = ribbonDataByLayer
+      ? Object.values(ribbonDataByLayer)[0]
+      : null;
     const pasteLayerGlyphsByLayerName = Object.fromEntries(
       pasteLayerGlyphs.map((layer) => [layer.layerName, layer.glyph])
     );
@@ -2165,6 +2742,20 @@ export class EditorController extends ViewController {
           selection.add(`guideline/${guidelineIndex}`);
         }
 
+        // Paste appends components, so no entry moves, but the list must grow.
+        recordComponentInsert(
+          glyph,
+          firstLayerGlyph.components.length,
+          defaultPasteGlyph.components.length,
+          firstLayerGlyph.components.length
+        );
+
+        const editLayerName = this.sceneController.sceneSettings.editLayerName;
+        const selectionLayerName =
+          editLayerName in editLayerGlyphs
+            ? editLayerName
+            : Object.keys(editLayerGlyphs)[0];
+
         for (const [layerName, layerGlyph] of Object.entries(editLayerGlyphs)) {
           const pasteGlyph =
             pasteLayerGlyphsByLayerName[layerName] ||
@@ -2172,6 +2763,7 @@ export class EditorController extends ViewController {
               locationStringsBySourceLayerName[layerName]
             ] ||
             defaultPasteGlyph;
+          // Appended after generated contours; no ribbon bookkeeping needed.
           layerGlyph.path.appendPath(pasteGlyph.path);
           layerGlyph.components.push(...pasteGlyph.components.map(copyComponent));
           layerGlyph.anchors.push(...pasteGlyph.anchors.map(deepCopyObject));
@@ -2181,6 +2773,34 @@ export class EditorController extends ViewController {
             if (!this.sceneSettings.backgroundImagesAreLocked) {
               selection.add("backgroundImage/0");
             }
+          }
+
+          // Through editRibbon, which regenerates; ids are re-minted to avoid collisions.
+          const pasteRibbon =
+            (ribbonDataByLayer && ribbonDataByLayer[layerName]) || defaultRibbonPaste;
+          if (pasteRibbon?.contours?.length) {
+            // createIfMissing: glyphs without a ribbon block get one.
+            editRibbon(
+              layerGlyph,
+              (working) => {
+                const { data, nextId } = allocateRibbonIds(
+                  { contours: structuredClone(pasteRibbon.contours), generated: [] },
+                  working.nextId
+                );
+                working.contours.push(...data.contours);
+                working.nextId = nextId;
+                if (layerName === selectionLayerName) {
+                  for (const contour of data.contours) {
+                    for (const point of contour.points || []) {
+                      if (!point.type) {
+                        selection.add(`ribbonPoint/${contour.id}/${point.id}`);
+                      }
+                    }
+                  }
+                }
+              },
+              { createIfMissing: true }
+            );
           }
         }
         this.sceneController.selection = selection;
@@ -2251,53 +2871,126 @@ export class EditorController extends ViewController {
       anchor: anchorSelection,
       guideline: guidelineSelection,
       backgroundImage: backgroundImageSelection,
+      ribbonPoint: ribbonPointKeys,
       //fontGuideline: fontGuidelineSelection,
     } = parseSelection(this.sceneController.selection);
+    const doomedMarkers = [
+      ...(parseSelection(this.sceneController.selection).marker || []).map(String),
+      ...(parseSelection(this.sceneController.selection).markerEnd || []).map(
+        (key) => String(key).split("/")[0]
+      ),
+    ];
+    if (doomedMarkers.length) {
+      await deleteMarkers(this.sceneController, doomedMarkers);
+      this.sceneController.selection = new Set();
+      return;
+    }
     // TODO: Font Guidelines
     // if (fontGuidelineSelection) {
     //   for (const guidelineIndex of reversed(fontGuidelineSelection)) {
     //     XXX
     //   }
     // }
-    await this.sceneController.editLayersAndRecordChanges((layerGlyphs) => {
-      for (const layerGlyph of Object.values(layerGlyphs)) {
-        if (event.altKey) {
-          // Behave like "cut", but don't put anything on the clipboard
-          this._prepareCopyOrCut(layerGlyph, true, false);
-        } else {
-          if (pointSelection) {
-            deleteSelectedPoints(layerGlyph.path, pointSelection);
-          }
-          if (componentSelection) {
-            for (const componentIndex of reversed(componentSelection)) {
-              layerGlyph.components.splice(componentIndex, 1);
+    await this.sceneController.editGlyphAndRecordChanges(
+      (glyph) => {
+        const layerGlyphs = this.sceneController.getEditingLayerFromGlyphLayers(
+          glyph.layers
+        );
+        // Attachments are positional: deleting components must move them in the same change. Alt-delete takes the cut path.
+        const componentCountBefore = componentCountOf(glyph);
+        const deletedComponentIndices = event.altKey
+          ? selectedComponentIndices(this.sceneController.selection)
+          : componentSelection || [];
+        for (const layerGlyph of Object.values(layerGlyphs)) {
+          if (event.altKey) {
+            this._prepareCopyOrCut(layerGlyph, true, false);
+          } else {
+            if (pointSelection) {
+              // Deleting a whole contour shifts generated indices; dry-run on a marked copy.
+              const remap = computeGeneratedContourRemap(layerGlyph, (scratchPath) =>
+                deleteSelectedPoints(scratchPath, pointSelection)
+              );
+              deleteSelectedPoints(layerGlyph.path, pointSelection);
+              applyGeneratedContourRemap(layerGlyph, remap);
             }
-          }
-          if (anchorSelection) {
-            for (const anchorIndex of reversed(anchorSelection)) {
-              layerGlyph.anchors.splice(anchorIndex, 1);
-            }
-          }
-          if (guidelineSelection) {
-            for (const guidelineIndex of reversed(guidelineSelection)) {
-              const guideline = layerGlyph.guidelines[guidelineIndex];
-              if (guideline.locked) {
-                // don't delete locked guidelines
-                continue;
+            if (componentSelection) {
+              for (const componentIndex of reversed(componentSelection)) {
+                layerGlyph.components.splice(componentIndex, 1);
               }
-              layerGlyph.guidelines.splice(guidelineIndex, 1);
             }
-          }
-          if (backgroundImageSelection) {
-            // TODO: don't delete if bg images are locked
-            // (even though we shouldn't be able to select them)
-            layerGlyph.backgroundImage = undefined;
+            if (anchorSelection) {
+              for (const anchorIndex of reversed(anchorSelection)) {
+                layerGlyph.anchors.splice(anchorIndex, 1);
+              }
+            }
+            if (guidelineSelection) {
+              for (const guidelineIndex of reversed(guidelineSelection)) {
+                const guideline = layerGlyph.guidelines[guidelineIndex];
+                if (guideline.locked) {
+                  continue;
+                }
+                layerGlyph.guidelines.splice(guidelineIndex, 1);
+              }
+            }
+            if (backgroundImageSelection) {
+              // TODO: don't delete if bg images are locked
+              // (even though we shouldn't be able to select them)
+              layerGlyph.backgroundImage = undefined;
+            }
           }
         }
-      }
-      this.sceneController.selection = new Set();
-      return translate("action.delete-selection");
-    });
+        if (deletedComponentIndices.length) {
+          recordComponentDelete(glyph, deletedComponentIndices, componentCountBefore);
+        }
+        let survivorSelection = null;
+        if (ribbonPointKeys?.length && !event.altKey) {
+          const editLayerName = this.sceneController.sceneSettings.editLayerName;
+          const selectionLayerGlyph =
+            layerGlyphs[editLayerName] || Object.values(layerGlyphs)[0];
+          const referenceRibbonData = getRibbonData(selectionLayerGlyph);
+          // The surviving on-curve neighbour of each deleted point stays selected, computed on pre-deletion data.
+          const survivorCandidates = collectRibbonDeleteSurvivors(
+            referenceRibbonData,
+            ribbonPointKeys.map(parseRibbonPointKey)
+          );
+          for (const layerGlyph of Object.values(layerGlyphs)) {
+            if (!getRibbonData(layerGlyph)) {
+              continue;
+            }
+            editRibbon(layerGlyph, (working) => {
+              const toDelete = [];
+              for (const key of ribbonPointKeys) {
+                const { contourId, pointId } = parseRibbonPointKey(key);
+                const address = resolveRibbonAddressAcrossLayers(
+                  referenceRibbonData,
+                  working,
+                  contourId,
+                  pointId
+                );
+                if (address) {
+                  toDelete.push([address.contour.id, address.point.id]);
+                }
+              }
+              deleteRibbonPoints(working, toDelete);
+            });
+          }
+          const postDeleteRibbonData = getRibbonData(selectionLayerGlyph);
+          survivorSelection = new Set(
+            survivorCandidates
+              .filter(([contourId, pointId]) =>
+                getRibbonPoint(postDeleteRibbonData, contourId, pointId)
+              )
+              .map(([contourId, pointId]) => `ribbonPoint/${contourId}/${pointId}`)
+          );
+        }
+        this.sceneController.selection = survivorSelection?.size
+          ? survivorSelection
+          : new Set();
+        return translate("action.delete-selection");
+      },
+      undefined,
+      true
+    );
   }
 
   async doAddComponent() {
@@ -2334,15 +3027,25 @@ export class EditorController extends ViewController {
       location: location,
     };
 
-    await this.sceneController.editLayersAndRecordChanges((layerGlyphs) => {
-      for (const layerGlyph of Object.values(layerGlyphs)) {
-        layerGlyph.components.push(copyComponent(newComponent));
-      }
-      const instance = this.sceneModel.getSelectedPositionedGlyph().glyph.instance;
-      const newComponentIndex = instance.components.length - 1;
-      this.sceneController.selection = new Set([`component/${newComponentIndex}`]);
-      return translate("action.add-component");
-    });
+    await this.sceneController.editGlyphAndRecordChanges(
+      (glyph) => {
+        const layerGlyphs = this.sceneController.getEditingLayerFromGlyphLayers(
+          glyph.layers
+        );
+        // Appending a component moves no entry, but the list must grow.
+        const componentCountBefore = componentCountOf(glyph);
+        for (const layerGlyph of Object.values(layerGlyphs)) {
+          layerGlyph.components.push(copyComponent(newComponent));
+        }
+        recordComponentInsert(glyph, componentCountBefore, 1, componentCountBefore);
+        const instance = this.sceneModel.getSelectedPositionedGlyph().glyph.instance;
+        const newComponentIndex = instance.components.length - 1;
+        this.sceneController.selection = new Set([`component/${newComponentIndex}`]);
+        return translate("action.add-component");
+      },
+      undefined,
+      true
+    );
   }
 
   async doAddAnchor() {
@@ -2843,13 +3546,25 @@ export class EditorController extends ViewController {
       component: componentIndices,
       anchor: anchorIndices,
       guideline: guidelineIndices,
+      ribbonPoint: ribbonPointItems,
       //fontGuideline: fontGuidelineIndices,
     } = parseSelection(this.sceneController.selection);
     pointIndices = pointIndices || [];
     componentIndices = componentIndices || [];
     anchorIndices = anchorIndices || [];
     guidelineIndices = guidelineIndices || [];
+    ribbonPointItems = ribbonPointItems || [];
     //fontGuidelineIndices = fontGuidelineIndices || [];
+
+    const ribbonData = this.sceneModel._getEditLayerRibbonData(positionedGlyph);
+    const allRibbonPointKeys = [];
+    for (const contour of ribbonData?.contours || []) {
+      for (const ribbonPoint of contour.points || []) {
+        if (!ribbonPoint.type) {
+          allRibbonPointKeys.push(makeRibbonPointKey(contour.id, ribbonPoint.id));
+        }
+      }
+    }
 
     let selectObjects = false;
     let selectAnchors = false;
@@ -2857,19 +3572,32 @@ export class EditorController extends ViewController {
 
     const instance = positionedGlyph.glyph.instance;
     const hasObjects =
-      instance.components.length > 0 || instance.path.pointTypes.length > 0;
+      instance.components.length > 0 ||
+      instance.path.pointTypes.length > 0 ||
+      allRibbonPointKeys.length > 0;
     const hasAnchors = instance.anchors.length > 0;
     const hasGuidelines = instance.guidelines.length > 0;
 
     const glyphPath = positionedGlyph.glyph.path;
+    // Ribbon-generated points are derived geometry, so select-all skips them.
+    const generatedPointIndices =
+      this.sceneModel._getGeneratedPointIndices(positionedGlyph);
     let onCurvePoints = [];
     for (const [pointIndex, pointType] of enumerate(glyphPath.pointTypes)) {
+      if (generatedPointIndices?.has(pointIndex)) {
+        continue;
+      }
       if ((pointType & VarPackedPath.POINT_TYPE_MASK) === VarPackedPath.ON_CURVE) {
         onCurvePoints.push(pointIndex);
       }
     }
 
-    const allOnCurvePointsSelected = isSuperset(new Set(pointIndices), onCurvePoints);
+    const selectedRibbonKeys = new Set(
+      ribbonPointItems.map((item) => `ribbonPoint/${item}`)
+    );
+    const allOnCurvePointsSelected =
+      isSuperset(new Set(pointIndices), onCurvePoints) &&
+      isSuperset(selectedRibbonKeys, allRibbonPointKeys);
     if (
       (!allOnCurvePointsSelected ||
         componentIndices.length < instance.components.length) &&
@@ -2902,7 +3630,7 @@ export class EditorController extends ViewController {
     }
 
     if (
-      (pointIndices.length || componentIndices.length) &&
+      (pointIndices.length || componentIndices.length || ribbonPointItems.length) &&
       anchorIndices.length &&
       !guidelineIndices.length
       //&& !fontGuidelineIndices.length
@@ -2915,6 +3643,7 @@ export class EditorController extends ViewController {
     if (
       !pointIndices.length &&
       !componentIndices.length &&
+      !ribbonPointItems.length &&
       anchorIndices.length &&
       !guidelineIndices.length
       //&& !fontGuidelineIndices.length
@@ -2929,6 +3658,9 @@ export class EditorController extends ViewController {
     if (selectObjects) {
       for (const pointIndex of onCurvePoints) {
         newSelection.add(`point/${pointIndex}`);
+      }
+      for (const ribbonPointKey of allRibbonPointKeys) {
+        newSelection.add(ribbonPointKey);
       }
       for (const componentIndex of range(positionedGlyph.glyph.components.length)) {
         newSelection.add(`component/${componentIndex}`);
@@ -2964,6 +3696,110 @@ export class EditorController extends ViewController {
       // TODO: Font Guidelines selection
     }
     this.sceneController.selection = newSelection;
+  }
+
+  // Rewrites every keyed sidebearing; chains settle one link per pass, so it repeats to a fixpoint. No undo record (stacks are per glyph).
+  async doUpdateAllMetrics() {
+    if (this.fontController.readOnly) {
+      return;
+    }
+
+    const confirmed = await dialog(
+      translate("dialog.update-all-metrics.title"),
+      translate("dialog.update-all-metrics.content"),
+      [
+        { title: translate("dialog.cancel"), isCancelButton: true },
+        { title: translate("dialog.okay"), isDefaultButton: true, resultValue: "ok" },
+      ]
+    );
+    if (!confirmed) {
+      return;
+    }
+
+    const glyphNames = Object.keys(this.fontController.glyphMap || {});
+    const maxPasses = Math.max(1, glyphNames.length);
+    const font = { glyphs: {} };
+    const keyedGlyphs = [];
+
+    for (const glyphName of glyphNames) {
+      const varGlyph = await this.fontController.getGlyph(glyphName);
+      if (!varGlyph || varGlyph.glyph.customData["fontra.glyph.locked"]) {
+        continue;
+      }
+      if (!glyphHasAnyMetricsKey(varGlyph.glyph)) {
+        continue;
+      }
+      font.glyphs[glyphName] = varGlyph.glyph;
+      keyedGlyphs.push({ glyphName, varGlyph });
+    }
+
+    if (!keyedGlyphs.length) {
+      return;
+    }
+
+    // Commit each pass first: margins come from cached glyph controllers cleared by glyphChanged.
+    let wroteAnything = false;
+    for (let pass = 0; pass < maxPasses; pass++) {
+      const passWork = [];
+      for (const { glyphName, varGlyph } of keyedGlyphs) {
+        const pending = await resolveMetricsKeysForGlyph(
+          this.fontController,
+          glyphName,
+          varGlyph
+        );
+        if (!pending.length) {
+          continue;
+        }
+        const layerControllers = {};
+        for (const { layerName } of pending) {
+          if (layerControllers[layerName]) {
+            continue;
+          }
+          layerControllers[layerName] =
+            await this.fontController.getLayerGlyphController(
+              glyphName,
+              layerName,
+              varGlyph.getSourceIndexForLayerName(layerName)
+            );
+        }
+        passWork.push({ glyphName, pending, layerControllers });
+      }
+      if (!passWork.length) {
+        break;
+      }
+
+      const passChanges = recordChanges(font, (font) => {
+        for (const { glyphName, pending, layerControllers } of passWork) {
+          for (const { layerName, side, value } of pending) {
+            const layerGlyph = font.glyphs[glyphName].layers[layerName]?.glyph;
+            if (!layerGlyph) {
+              continue;
+            }
+            MARGIN_SETTERS[side](layerGlyph, layerControllers[layerName], value);
+          }
+        }
+      });
+
+      // Stops when a pass changes nothing; cycles stop too.
+      if (!passChanges.hasChange) {
+        break;
+      }
+
+      await this.fontController.editFinal(
+        passChanges.change,
+        passChanges.rollbackChange,
+        translate("action.glyph.update-all-metrics"),
+        true
+      );
+      for (const { glyphName } of passWork) {
+        await this.fontController.glyphChanged(glyphName, { senderID: this });
+      }
+      wroteAnything = true;
+    }
+
+    if (wroteAnything) {
+      this.canvasController?.requestUpdate();
+    }
   }
 
   async doConvertCurveType(numQuadraticOffCurvePoints) {
@@ -3195,40 +4031,53 @@ export class EditorController extends ViewController {
     this.insertGlyphInfos([glyphInfo], where, true);
   }
 
+  // The middle button pans with any modifiers, like Space.
   pointerDownHandler(event) {
-    if (
-      event.button !== 1 ||
-      event.altKey ||
-      event.shitKey ||
-      event.ctrlKey ||
-      event.metaKey
-    ) {
+    if (event.button !== 1) {
       return;
     }
 
     this.canvasController.canvas.setPointerCapture(event.pointerId);
 
-    this.savedSelectedToolIdentifier = this.selectedToolIdentifier;
-    this.setSelectedTool("hand-tool");
+    this.claimHandTool("middle-button");
   }
 
   pointerUpHandler(event) {
-    if (
-      event.button !== 1 ||
-      event.altKey ||
-      event.shitKey ||
-      event.ctrlKey ||
-      event.metaKey
-    ) {
+    // Only the press that took the hand returns it.
+    if (event.button !== 1 || !this._handClaims.has("middle-button")) {
       return;
     }
 
     this.canvasController.canvas.releasePointerCapture(event.pointerId);
 
-    this.setSelectedTool(this.savedSelectedToolIdentifier);
+    this.releaseHandTool("middle-button");
+  }
+
+  // Space and the middle button can overlap: the first claim saves the tool, the last release restores it.
+  claimHandTool(source) {
+    if (!this._handClaims.size) {
+      this._toolBeforeHand = this.selectedToolIdentifier;
+      this.setSelectedTool("hand-tool");
+    }
+    this._handClaims.add(source);
+  }
+
+  releaseHandTool(source) {
+    if (!this._handClaims.delete(source) || this._handClaims.size) {
+      return;
+    }
+    this.setSelectedTool(this._toolBeforeHand);
+    delete this._toolBeforeHand;
+  }
+
+  get _handClaims() {
+    return (this.__handClaims ??= new Set());
   }
 
   keyUpHandler(event) {
+    if (event.key === "Alt" && this._handClaims.has("space")) {
+      event.preventDefault();
+    }
     if (
       this._matchingKeyUpHandler &&
       // At least on macOS, in Chrome and Safari, if _while the space key is
@@ -3243,14 +4092,46 @@ export class EditorController extends ViewController {
     }
   }
 
-  enterCleanViewAndHandTool(event) {
-    this.canvasController.sceneView = this.cleanSceneView;
+  // Filled glyphs in black preview or while Space is held (canvas-split.js).
+  updateLiveSceneView() {
+    this.canvasController.sceneView = this.canvasSplit.showsPreview(
+      this.canvasSplit.liveSlot
+    )
+      ? this.cleanSceneView
+      : this.defaultSceneView;
     this.canvasController.requestUpdate();
+  }
+
+  // Black preview: left clicks edit nothing; the hand still pans; double-click opens the glyph.
+  previewMouseDown(event) {
+    if (
+      !this.canvasSplit.livePreview ||
+      event.button !== 0 ||
+      this.selectedToolIdentifier === "hand-tool"
+    ) {
+      return;
+    }
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    if (event.detail < 2) {
+      return;
+    }
+    const glyph = this.sceneModel.glyphAtPoint(
+      this.canvasController.localPoint(event),
+      false
+    );
+    if (glyph) {
+      this.canvasSplit.setPreview(this.canvasSplit.liveSlot, false);
+      this.sceneSettings.selectedGlyph = { ...glyph, isEditing: true };
+    }
+  }
+
+  enterCleanViewAndHandTool(event) {
+    this.canvasSplit.setCleanView(true);
     for (const overlay of document.querySelectorAll(".cleanable-overlay")) {
       overlay.classList.add("overlay-layer-hidden");
     }
-    this.savedSelectedToolIdentifier = this.selectedToolIdentifier;
-    this.setSelectedTool("hand-tool");
+    this.claimHandTool("space");
     this._matchingKeyUpHandler = {
       code: event.code,
       callback: () => this.leaveCleanViewAndHandTool(),
@@ -3258,27 +4139,37 @@ export class EditorController extends ViewController {
   }
 
   leaveCleanViewAndHandTool() {
-    this.canvasController.sceneView = this.defaultSceneView;
-    this.canvasController.requestUpdate();
+    this.canvasSplit.setCleanView(false);
     for (const overlay of document.querySelectorAll(".cleanable-overlay")) {
       overlay.classList.remove("overlay-layer-hidden");
     }
-    this.setSelectedTool(this.savedSelectedToolIdentifier);
-    delete this.savedSelectedToolIdentifier;
+    this.releaseHandTool("space");
+  }
+
+  endSpaceHand() {
+    if (!this._handClaims.has("space")) {
+      return;
+    }
+    delete this._matchingKeyUpHandler;
+    this.leaveCleanViewAndHandTool();
   }
 
   buildContextMenuItems(event) {
     const menuItems = [
+      menuItemHeading(translate("menubar.glyph")),
       { title: translate("menubar.edit"), getItems: () => this.basicContextMenuItems },
     ];
     if (this.sceneSettings.selectedGlyph?.isEditing) {
       this.sceneController.updateContextMenuState(event);
-      menuItems.push(MenuItemDivider);
-      menuItems.push(...this.glyphEditContextMenuItems);
-    }
-    if (this.sceneSettings.selectedGlyph) {
-      menuItems.push(MenuItemDivider);
-      menuItems.push(...this.glyphSelectedContextMenuItems);
+      const sections = this.sceneController.getContextMenuSections();
+      menuItems.push(...sections.glyph);
+      menuItems.push(MenuItemDivider, menuItemHeading(translate("menubar.objects")));
+      menuItems.push(...this.objectsContextMenuItems, ...sections.objects);
+      menuItems.push(
+        MenuItemDivider,
+        menuItemHeading(translate("menubar.smart-actions"))
+      );
+      menuItems.push(...sections.smartActions);
     }
 
     const selectedTool = this.tools[this.selectedToolIdentifier];
@@ -3286,11 +4177,37 @@ export class EditorController extends ViewController {
       menuItems.push(...selectedTool.getContextMenuItems());
     }
 
+    menuItems.push(MenuItemDivider, menuItemHeading(translate("menubar.canvas")), {
+      actionIdentifier: "action.canvas.split",
+    });
+    if (this.canvasSplit.isSplit) {
+      menuItems.push(...this.canvasSplitMenuItems());
+    }
+
     return menuItems;
+  }
+
+  canvasSplitMenuItems() {
+    return [
+      { actionIdentifier: "action.canvas.separate-pane" },
+      { actionIdentifier: "action.canvas.close-pane" },
+      { actionIdentifier: "action.canvas.pane-font-overview" },
+    ];
+  }
+
+  showCanvasSplitMenu(event) {
+    const { x, y } = event;
+    showMenu(this.canvasSplitMenuItems(), { x: x + 1, y: y - 1 });
   }
 
   contextMenuHandler(event) {
     event.preventDefault();
+    this.canvasSplit.menuPaneIndex = null;
+
+    // The active tool gets the gesture first (pens use it to end the contour).
+    if (this.tools[this.selectedToolIdentifier]?.handleContextMenu?.(event)) {
+      return;
+    }
 
     const { x, y } = event;
     this.currentPointerPosition = { x, y };
@@ -3342,6 +4259,24 @@ export class EditorController extends ViewController {
     });
   }
 
+  // Replaces a pane's view with the live canvas; every key is set. showLiveView sets the view box.
+  async applyPaneViewInfo(viewInfo) {
+    const { viewBox, ...rest } = viewInfo;
+    await this.sceneController.replaceSceneSettingsFromViewInfo(rest);
+    // After the settings' listeners, so this layout wins.
+    await sleepAsync(0);
+    await this.sceneModel.updateScene();
+  }
+
+  showLiveView(viewBox) {
+    this.sceneController.autoViewBox = false;
+    const rect = viewBox ? rectFromArray(viewBox) : this.fitViewBox();
+    if (rect) {
+      this.canvasController.setViewBox(rect);
+    }
+    this.canvasController.requestUpdate();
+  }
+
   async _setupFromWindowLocation() {
     let viewInfo;
     const url = new URL(window.location);
@@ -3372,6 +4307,12 @@ export class EditorController extends ViewController {
 
     // Grab the autoViewBox state here, as it may get reset via isEditing
     const initialAutoViewBox = this.sceneController.autoViewBox;
+
+    // Split first, so the live view fits its pane.
+    const split = parseSplitInfo(viewInfo["split"]);
+    if (split) {
+      this.canvasSplit.restore(split);
+    }
 
     this.sceneModel.setGlyphLocations(viewInfo["glyphLocations"]);
     await this.sceneController.updateSceneSettingsFromViewInfo(viewInfo);
@@ -3404,6 +4345,10 @@ export class EditorController extends ViewController {
       return;
     }
     const viewInfo = this.sceneController.getViewInfoFromSceneSettings();
+    const split = this.canvasSplit.getSplitInfo();
+    if (split) {
+      viewInfo["split"] = split;
+    }
 
     const url = new URL(window.location);
     clearSearchParams(url.searchParams); /* clear legacy URL format */
@@ -3446,16 +4391,22 @@ export class EditorController extends ViewController {
     this.sceneController.autoViewBox = false;
   }
 
-  zoomFit(animate = true) {
+  fitViewBox() {
     let viewBox = this.sceneController.getSelectionBounds();
+    if (!viewBox) {
+      return null;
+    }
+    const size = rectSize(viewBox);
+    if (size.width < 4 && size.height < 4) {
+      const center = rectCenter(viewBox);
+      return centeredRect(center.x, center.y, 10, 10);
+    }
+    return rectAddMargin(viewBox, 0.1);
+  }
+
+  zoomFit(animate = true) {
+    const viewBox = this.fitViewBox();
     if (viewBox) {
-      let size = rectSize(viewBox);
-      if (size.width < 4 && size.height < 4) {
-        const center = rectCenter(viewBox);
-        viewBox = centeredRect(center.x, center.y, 10, 10);
-      } else {
-        viewBox = rectAddMargin(viewBox, 0.1);
-      }
       if (animate) {
         this.animateToViewBox(viewBox);
       } else {
@@ -3477,28 +4428,13 @@ export class EditorController extends ViewController {
   updateFullscreenButton() {
     // hide button in case fullscreen is not enabled on device
     const fullscreenButtonEl = document.querySelector(
-      ".tool-button[data-tool='toggle-fullscreen']"
+      ".toolbar-select[data-tool='toggle-fullscreen']"
     );
     if (!document.fullscreenEnabled) {
       fullscreenButtonEl.style.display = "none";
       return;
     }
-    // fullscreen is enabled, show the right icon depending on the fullscreen state
-    const fullscreenEnterIconEl = fullscreenButtonEl.querySelector(
-      ".tool-icon--fullscreen-enter"
-    );
-    const fullscreenExitIconEl = fullscreenButtonEl.querySelector(
-      ".tool-icon--fullscreen-exit"
-    );
-    if (document.fullscreenElement) {
-      // fullscreen state is on, display exit-fullscreen button icon
-      fullscreenEnterIconEl.classList.add("tool-icon--hidden");
-      fullscreenExitIconEl.classList.remove("tool-icon--hidden");
-    } else {
-      // fullscreen state is off, display enter-fullscreen button icon
-      fullscreenEnterIconEl.classList.remove("tool-icon--hidden");
-      fullscreenExitIconEl.classList.add("tool-icon--hidden");
-    }
+    fullscreenButtonEl.classList.toggle("selected", !!document.fullscreenElement);
   }
 
   animateToViewBox(viewBox) {
@@ -3695,10 +4631,54 @@ function collapseSubTools(editToolsElement) {
   // Hide sub tools
   for (const [index, child] of enumerate(editToolsElement.children)) {
     child.style.visibility = index ? "hidden" : "visible";
+    child.dataset.tooltipposition = index ? "right" : "bottom";
   }
 }
 
 function noTimeout(func, dummy) {
   func();
   return null; // dummy timer value
+}
+
+// Nearest surviving on-curve neighbour per deleted point (backward first), to keep selected.
+function collectRibbonDeleteSurvivors(ribbonData, deletedRefs) {
+  const deletedByContour = new Map();
+  for (const { contourId, pointId } of deletedRefs) {
+    if (!deletedByContour.has(contourId)) {
+      deletedByContour.set(contourId, new Set());
+    }
+    deletedByContour.get(contourId).add(pointId);
+  }
+
+  const survivors = [];
+  const seen = new Set();
+  for (const [contourId, deletedIds] of deletedByContour) {
+    const contour = getRibbonContour(ribbonData, contourId);
+    if (!contour) {
+      continue;
+    }
+    const points = contour.points;
+    for (const pointId of deletedIds) {
+      const pointIndex = points.findIndex((point) => point.id === pointId);
+      if (pointIndex < 0) {
+        continue;
+      }
+      let neighbor = null;
+      for (let i = pointIndex - 1; i >= 0 && !neighbor; i--) {
+        if (!points[i].type && !deletedIds.has(points[i].id)) {
+          neighbor = points[i];
+        }
+      }
+      for (let i = pointIndex + 1; i < points.length && !neighbor; i++) {
+        if (!points[i].type && !deletedIds.has(points[i].id)) {
+          neighbor = points[i];
+        }
+      }
+      if (neighbor && !seen.has(`${contourId}/${neighbor.id}`)) {
+        seen.add(`${contourId}/${neighbor.id}`);
+        survivors.push([contourId, neighbor.id]);
+      }
+    }
+  }
+  return survivors;
 }

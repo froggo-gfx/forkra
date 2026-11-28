@@ -1,9 +1,25 @@
-import "@fontra/core/theme-settings.js";
+import { getDesktopHost, startDesktopView } from "@fontra/core/desktop-host.js";
+import { hydrateDesktopPreferences } from "@fontra/core/desktop-settings.js";
+import { showTooltipsEverywhere } from "@fontra/web-components/armed-tooltip.js";
+import { drawScrollbarsEverywhere } from "@fontra/web-components/scrollbars.js";
 
-import { FontInfoController } from "@fontra/views-fontinfo/fontinfo.js";
+drawScrollbarsEverywhere();
+showTooltipsEverywhere();
 
+// Imported after hydration: they read localStorage at import.
 async function startApp() {
-  window.fontInfoController = await FontInfoController.fromBackend();
+  const host = await getDesktopHost().catch(() => null);
+  if (host) {
+    hydrateDesktopPreferences(host.settingsSnapshot);
+  }
+  await import("@fontra/core/theme-settings.js");
+  const { FontInfoController } = await import("@fontra/views-fontinfo/fontinfo.js");
+  window.fontInfoController = await startDesktopView({
+    create: () => FontInfoController.fromBackend(),
+    host,
+    kind: "fontinfo",
+    projectIdentifier: new URL(window.location).searchParams.get("project"),
+  });
 }
 
 startApp();

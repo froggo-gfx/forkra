@@ -1,6 +1,7 @@
 import asyncio
 import base64
 import functools
+import inspect
 import logging
 import traceback
 from collections import UserDict, defaultdict
@@ -60,6 +61,16 @@ class FontHandler:
         self.localData = LRUCache()
         self._dataScheduledForWriting = {}
         self.glyphMap = {}
+        # Write failures are numbered; flushChanges reports "ok" only after acknowledgeWriteError
+        # acknowledges the serial.
+        self._writeErrorSerial: int = 0
+        self._lastWriteError: str | None = None
+        # While closing, new external-change callbacks are refused and admitted ones awaited.
+        # _closeTask makes concurrent aclose() safe.
+        self._closing = False
+        self._closed = False
+        self._closeTask: asyncio.Task | None = None
+        self._externalChangeCompletions: set[asyncio.Future] = set()
 
     @cached_property
     def writableBackend(self) -> WritableFontBackend | None:
@@ -80,14 +91,48 @@ class FontHandler:
         self._writingInProgressEvent.set()
 
     async def aclose(self) -> None:
-        await self.backend.aclose()
-        if hasattr(self, "_watcherTask"):
-            self._watcherTask.cancel()
+        if self._closed:
+            return
+        if self._closeTask is None:
+            self._closeTask = asyncio.ensure_future(self._doClose())
+        await self._closeTask
+
+    async def _doClose(self) -> None:
+        self._closing = True
+        try:
+            # Never await the current task: this may run inside the watcher loop's callback and
+            # deadlock shutdown.
+            await asyncio.gather(*list(self._externalChangeCompletions))
+            if hasattr(self, "_processWritesTask"):
+                await self.finishWriting()
+            flush = getattr(self.backend, "flush", None)
+            if callable(flush):
+                result = flush()
+                if inspect.isawaitable(result):
+                    await result
+        except Exception:
+            # On failure admission resumes and the handler stays open.
+            self._closing = False
+            self._closeTask = None
+            raise
         if hasattr(self, "_processWritesTask"):
-            await self.finishWriting()  # shield for cancel?
             self._processWritesTask.cancel()
+            await asyncio.gather(self._processWritesTask, return_exceptions=True)
+        await self.backend.aclose()
+        self._closed = True
 
     async def processExternalChanges(self, reloadPattern) -> None:
+        if self._closing:
+            return
+        completion: asyncio.Future = asyncio.get_running_loop().create_future()
+        self._externalChangeCompletions.add(completion)
+        try:
+            await self._processExternalChanges(reloadPattern)
+        finally:
+            completion.set_result(None)
+            self._externalChangeCompletions.discard(completion)
+
+    async def _processExternalChanges(self, reloadPattern) -> None:
         if reloadPattern is not None and "glyphMap" in reloadPattern:
             del reloadPattern["glyphMap"]
             glyphMapChange = computeGlyphMapChange(
@@ -110,6 +155,45 @@ class FontHandler:
         await self._writingInProgressEvent.wait()
         if self._processWritesError is not None:
             raise self._processWritesError
+
+    @remoteMethod
+    async def flushChanges(self, *, connection=None) -> dict:
+        """Desktop save barrier: the write queue and any backend buffer are flushed with no
+        unreported error.
+        Fatal writer or buffer errors propagate instead of acknowledging.
+        """
+        await self.finishWriting()
+        flush = getattr(self.backend, "flush", None)
+        if callable(flush):
+            result = flush()
+            if inspect.isawaitable(result):
+                await result
+        acknowledged = (
+            self._getClientData(connection, "desktopWriteErrorAck", 0)
+            if connection is not None
+            else 0
+        )
+        return {
+            "ok": self._writeErrorSerial <= acknowledged,
+            "writeErrorSerial": self._writeErrorSerial,
+            "error": (
+                self._lastWriteError if self._writeErrorSerial > acknowledged else None
+            ),
+        }
+
+    @remoteMethod
+    async def acknowledgeWriteError(self, serial: int, *, connection) -> None:
+        """Marks the write failure up to `serial` as seen by `connection`. Never retries or
+        discards the error;
+        later failures get a higher serial and block again.
+        """
+        if not isinstance(serial, int) or isinstance(serial, bool) or serial < 0:
+            raise ValueError(f"invalid serial: {serial!r}")
+        if serial > self._writeErrorSerial:
+            raise ValueError(
+                f"serial {serial} is ahead of the current " f"{self._writeErrorSerial}"
+            )
+        self._setClientData(connection, "desktopWriteErrorAck", serial)
 
     async def processWrites(self) -> None:
         while True:
@@ -137,6 +221,8 @@ class FontHandler:
             except Exception as e:
                 logger.error("exception while writing data: %r", e)
                 traceback.print_exc()
+                self._writeErrorSerial += 1
+                self._lastWriteError = f"{e!r}"
                 await self.reloadData(reloadPattern)
                 if connection is not None:
                     await connection.proxy.messageFromServer(
@@ -384,7 +470,13 @@ class FontHandler:
     ) -> None:
         # TODO: use finalChange, rollbackChange, editLabel for history recording
         # TODO: locking/checking
-        await self.updateLocalDataAndWriteToBackend(finalChange, connection)
+        try:
+            await self.updateLocalDataAndWriteToBackend(finalChange, connection)
+        except Exception:
+            logger.error(
+                "edit %r failed on %s", editLabel, collectChangePaths(finalChange, 5)
+            )
+            raise
         # return {"error": "computer says no"}
         await self.broadcastChange(finalChange, connection, False, not broadcast)
 

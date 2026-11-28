@@ -28,7 +28,9 @@ export class RangeSlider extends html.UnlitElement {
       display: grid;
       grid-template-columns: min-content auto;
       gap: 0.5em;
-      font-family: fontra-ui-regular, sans-serif;
+      font: var(--ui-text-label-m);
+      letter-spacing: var(--ui-tracking-label-m);
+      font-family: var(--ui-font-old);
       font-feature-settings: "tnum" 1;
     }
 
@@ -160,9 +162,9 @@ export class RangeSlider extends html.UnlitElement {
       margin: 0;
 
       text-align: center;
-      font-family: fontra-ui-regular;
+      font: inherit;
+      letter-spacing: inherit;
       font-feature-settings: "tnum" 1;
-      font-size: 0.9em;
       vertical-align: middle;
     }
 
@@ -205,6 +207,8 @@ export class RangeSlider extends html.UnlitElement {
     step: {},
     onChangeCallback: { type: Function },
     values: {},
+    displayValue: {},
+    allowInputBeyondRange: { type: Boolean },
   };
 
   constructor() {
@@ -221,9 +225,17 @@ export class RangeSlider extends html.UnlitElement {
     this.onChangeCallback = () => {};
     this.values = [];
     this.disabled = false;
+    this.displayValue = null;
+    this.allowInputBeyondRange = false;
   }
 
   get valueFormatted() {
+    if (this.step !== "any" && typeof this.step === "number") {
+      const stepStr = this.step.toString();
+      const decimalIndex = stepStr.indexOf(".");
+      const decimalPlaces = decimalIndex >= 0 ? stepStr.length - decimalIndex - 1 : 0;
+      return round(this.value, decimalPlaces);
+    }
     const minMaxRange = this.maxValue - this.minValue;
     const decimalPlaces = minMaxRange < 100 ? 3 : 2;
     return round(this.value, decimalPlaces);
@@ -242,7 +254,13 @@ export class RangeSlider extends html.UnlitElement {
       this.updateIsAtDefault();
     }
     if (this.numberInput) {
-      this.numberInput.value = this.valueFormatted;
+      if (this.displayValue !== null && this.displayValue !== undefined) {
+        this.numberInput.value = "";
+        this.numberInput.placeholder = this.displayValue;
+      } else {
+        this.numberInput.value = this.valueFormatted;
+        this.numberInput.placeholder = "";
+      }
     }
   }
 
@@ -265,6 +283,14 @@ export class RangeSlider extends html.UnlitElement {
 
   getValueFromEventTarget(event) {
     let value = event.target.valueAsNumber;
+    // With allowInputBeyondRange, typed values are not clamped.
+    if (
+      this.allowInputBeyondRange &&
+      event.target === this.numberInput &&
+      !isNaN(value)
+    ) {
+      return value;
+    }
     const isValid = event.target.reportValidity();
     if (isValid && this.isDiscrete()) {
       if (event.target === this.rangeInput) {
@@ -337,10 +363,13 @@ export class RangeSlider extends html.UnlitElement {
     event.preventDefault();
     event.stopImmediatePropagation();
 
-    value = clamp(value, this.minValue, this.maxValue);
+    if (!this.allowInputBeyondRange || event.target === this.rangeInput) {
+      value = clamp(value, this.minValue, this.maxValue);
+    }
 
     if (dispatch) {
-      this.onChangeCallback({ value });
+      const source = event.target === this.numberInput ? "number" : "range";
+      this.onChangeCallback({ value, source });
     }
 
     this.value = value;
@@ -367,6 +396,8 @@ export class RangeSlider extends html.UnlitElement {
       maxValue = this.maxValue;
       value = this.valueFormatted;
     }
+    const hasDisplayValue =
+      this.displayValue !== null && this.displayValue !== undefined;
     const isAtDefault = this.value == this.defaultValue;
     return html.div(
       {
@@ -378,19 +409,24 @@ export class RangeSlider extends html.UnlitElement {
             disabled: this.disabled,
             type: "number",
             class: "slider-numeric-input",
-            value,
-            step: this.step,
+            value: hasDisplayValue ? "" : value,
+            placeholder: hasDisplayValue ? this.displayValue : "",
+            // The step applies to dragging, not typed overrides.
+            step: this.allowInputBeyondRange ? "any" : this.step,
             required: "required",
-            min: this.minValue,
-            max: this.maxValue,
+            ...(this.allowInputBeyondRange
+              ? {}
+              : { min: this.minValue, max: this.maxValue }),
             pattern: "[0-9]+",
             onkeydown: (event) => this.onKeyDown(event),
             onchange: (event) => {
               const value = this.getValueFromEventTarget(event);
               this.value = value;
-              const callbackEvent = { value };
+              const callbackEvent = { value, source: "number" };
               if (this.sawMouseDown) {
+                // Blur commits before the press is reported, as a complete edit: an unclosed dragBegin blocks every later edit.
                 callbackEvent.dragBegin = true;
+                callbackEvent.dragEnd = true;
               }
               this.sawMouseDown = false;
               this.onChangeCallback(callbackEvent);
@@ -428,6 +464,7 @@ export class RangeSlider extends html.UnlitElement {
                 if (!this.sawChangeEvent) {
                   this.onChangeCallback({
                     value: this.getValueFromEventTarget(event),
+                    source: "range",
                     dragEnd: true,
                   });
                 }
@@ -443,15 +480,16 @@ export class RangeSlider extends html.UnlitElement {
                 )
                   ? activeElement
                   : undefined;
-                if (event.altKey) {
-                  event.preventDefault();
-                  this.reset();
-                }
+              },
+              ondblclick: (event) => {
+                event.preventDefault();
+                this.reset();
               },
               onchange: (event) => {
                 if (!this.sawMouseUp) {
                   this.onChangeCallback({
                     value: this.getValueFromEventTarget(event),
+                    source: "range",
                     dragEnd: true,
                   });
                 }
@@ -461,7 +499,7 @@ export class RangeSlider extends html.UnlitElement {
               oninput: (event) => {
                 const value = this.getValueFromEventTarget(event);
                 this.value = value;
-                const callbackEvent = { value, isDragging: true };
+                const callbackEvent = { value, isDragging: true, source: "range" };
                 if (this.sawMouseDown) {
                   callbackEvent.dragBegin = true;
                 }
@@ -486,7 +524,7 @@ export class RangeSlider extends html.UnlitElement {
 
   reset() {
     this.value = this.defaultValue;
-    this.onChangeCallback({ value: this.value });
+    this.onChangeCallback({ value: this.value, source: "reset" });
   }
 }
 

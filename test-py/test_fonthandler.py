@@ -371,3 +371,176 @@ async def test_getKerning(testFontHandler):
 
 def firstLayerItem(glyph):
     return next(iter(glyph.layers.items()))
+
+
+class MockProxy:
+    def __init__(self):
+        self.messages = []
+
+    async def messageFromServer(self, title, message):
+        self.messages.append((title, message))
+
+
+class MockConnectionWithProxy:
+    def __init__(self, clientUUID="client-1"):
+        self.clientUUID = clientUUID
+        self.proxy = MockProxy()
+
+
+async def test_flush_waits_for_scheduled_write(testFontHandler):
+    async with aclosing(testFontHandler):
+        handler = testFontHandler
+        await handler.startTasks()
+        entered, release = asyncio.Event(), asyncio.Event()
+
+        async def write():
+            entered.set()
+            await release.wait()
+
+        await handler.scheduleDataWrite("fontInfo", write, None)
+        await entered.wait()
+        flushing = asyncio.create_task(handler.flushChanges())
+        await asyncio.sleep(0)
+        assert not flushing.done()
+        release.set()
+        assert (await flushing)["ok"] is True
+
+
+async def test_flush_reports_a_reverted_write_until_acknowledged(testFontHandler):
+    async with aclosing(testFontHandler):
+        handler = testFontHandler
+        await handler.startTasks()
+        connection = MockConnectionWithProxy()
+
+        async def failingWrite():
+            raise OSError("disk is full")
+
+        await handler.scheduleDataWrite(
+            "fontInfo", failingWrite, connection, reloadPattern={"fontInfo": None}
+        )
+        await handler.finishWriting()
+        assert connection.proxy.messages
+
+        result = await handler.flushChanges(connection=connection)
+        assert result["ok"] is False
+        assert result["writeErrorSerial"] == 1
+        assert "disk is full" in result["error"]
+
+        await handler.acknowledgeWriteError(1, connection=connection)
+        acknowledged = await handler.flushChanges(connection=connection)
+        assert acknowledged["ok"] is True
+        assert acknowledged["error"] is None
+
+        await handler.scheduleDataWrite(
+            "fontInfo", failingWrite, connection, reloadPattern={"fontInfo": None}
+        )
+        await handler.finishWriting()
+        again = await handler.flushChanges(connection=connection)
+        assert again["ok"] is False
+        assert again["writeErrorSerial"] == 2
+
+
+async def test_acknowledge_write_error_rejects_bad_serials(testFontHandler):
+    async with aclosing(testFontHandler):
+        handler = testFontHandler
+        await handler.startTasks()
+        connection = MockConnectionWithProxy()
+        for bad in (-1, 1.5, True, "1"):
+            with pytest.raises(ValueError):
+                await handler.acknowledgeWriteError(bad, connection=connection)
+        with pytest.raises(ValueError):
+            await handler.acknowledgeWriteError(1, connection=connection)
+
+
+async def test_aclose_drains_before_backend_close():
+    events = []
+
+    class Backend:
+        async def aclose(self):
+            events.append("backend-close")
+
+    handler = FontHandler(
+        backend=Backend(),
+        projectIdentifier="test",
+        metaInfoProvider=FileSystemProjectManager(),
+    )
+
+    async def finish():
+        events.append("drain")
+
+    handler.finishWriting = finish
+    handler._processWritesTask = asyncio.create_task(asyncio.sleep(60))
+    await handler.aclose()
+    assert events == ["drain", "backend-close"]
+
+
+async def test_aclose_is_idempotent_for_concurrent_callers():
+    events = []
+
+    class Backend:
+        async def aclose(self):
+            events.append("backend-close")
+
+    handler = FontHandler(
+        backend=Backend(),
+        projectIdentifier="test",
+        metaInfoProvider=FileSystemProjectManager(),
+    )
+    await asyncio.gather(handler.aclose(), handler.aclose(), handler.aclose())
+    assert events == ["backend-close"]
+    await handler.aclose()
+    assert events == ["backend-close"]
+
+
+async def test_aclose_propagates_a_drain_error_without_closing(testFontHandler):
+    async with aclosing(testFontHandler):
+        handler = testFontHandler
+        await handler.startTasks()
+
+        async def failingFinish():
+            raise OSError("disk is full")
+
+        handler.finishWriting = failingFinish
+        with pytest.raises(OSError):
+            await handler.aclose()
+        assert handler._closed is False
+        assert handler._closing is False
+
+        del handler.finishWriting
+        await handler.aclose()
+        assert handler._closed is True
+
+
+async def test_external_changes_admitted_before_closing_are_awaited(testFontHandler):
+    async with aclosing(testFontHandler):
+        handler = testFontHandler
+        await handler.startTasks()
+        entered, release = asyncio.Event(), asyncio.Event()
+        order = []
+
+        async def slowReload(reloadPattern):
+            entered.set()
+            await release.wait()
+            order.append("external-change-done")
+
+        handler.reloadData = slowReload
+        # None forces the reload branch; an empty dict is falsy and would skip it.
+        changeTask = asyncio.create_task(handler.processExternalChanges(None))
+        await entered.wait()
+        closeTask = asyncio.create_task(handler.aclose())
+        await asyncio.sleep(0)
+        assert not closeTask.done()
+        release.set()
+        await changeTask
+        await closeTask
+        order.append("closed")
+        assert order == ["external-change-done", "closed"]
+
+        late = []
+
+        async def lateReload(pattern):
+            late.append(pattern)
+
+        handler.reloadData = lateReload
+        await handler.processExternalChanges(None)
+        assert late == []

@@ -1820,6 +1820,35 @@ describe("shaper tests compare emulation with native", () => {
   }
 });
 
+describe("shaper controller", () => {
+  it("classifies the glyphs once for shapers built together", async () => {
+    const testFontPath = moduleDirName.parent.parent.parent.joinPath(
+      "test-common",
+      "fonts",
+      "MutatorSans.fontra"
+    );
+    const fontController = await getFontController(testFontPath.toString());
+    const shaperController = new ShaperController(
+      fontController,
+      new ObservableController({})
+    );
+    let calls = 0;
+    const getGlyphClasses = shaperController._getGlyphClasses.bind(shaperController);
+    shaperController._getGlyphClasses = () => {
+      calls++;
+      return getGlyphClasses();
+    };
+    await Promise.all([
+      shaperController.getShaper(true),
+      shaperController.getShaper(false),
+    ]);
+    expect(calls).to.equal(1);
+    shaperController.purgeGlyphClassesCache();
+    await shaperController.getGlyphClasses();
+    expect(calls).to.equal(2);
+  });
+});
+
 describe("test conditional substitutions", () => {
   it("test conditional substitutions", async () => {
     const testFontPath = moduleDirName.parent.parent.parent.joinPath(

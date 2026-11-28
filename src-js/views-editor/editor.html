@@ -6,6 +6,7 @@
     <link href="/css/shared.css" rel="stylesheet" />
     <link href="/css/core.css" rel="stylesheet" />
     <link href="./assets/editor.css" rel="stylesheet" />
+    <link href="/css/tooltip.css" rel="stylesheet" />
     <script type="importmap">
       {
         "imports": {
@@ -21,62 +22,85 @@
 
     <div class="editor-container">
       <div class="top-bar-container cleanable-overlay"></div>
+      <div class="tab-pane left cleanable-overlay">
+        <div class="tab-pane-tabs"></div>
+      </div>
       <div class="sidebar-container cleanable-overlay left">
         <div class="sidebar-resize-gutter" data-grow-direction="right"></div>
       </div>
       <div class="main-container">
-        <canvas
-          id="edit-canvas"
-          class="focus-preferred"
-          tabindex="1"
-          lang="en"
-        ></canvas>
+        <div id="canvas-split" class="canvas-card">
+          <div class="canvas-slot">
+            <div id="canvas-pane-live" class="canvas-pane">
+              <canvas
+                id="edit-canvas"
+                class="focus-preferred"
+                tabindex="1"
+                lang="en"
+              ></canvas>
 
-        <div id="metric-handle-container">
-          <!-- content will be filled in dynamically -->
+              <div id="metric-handle-container">
+                <!-- content will be filled in dynamically -->
+              </div>
+            </div>
+          </div>
+          <div class="canvas-split-divider"></div>
+          <div class="canvas-slot"></div>
         </div>
 
         <div id="mini-console"></div>
 
         <div class="main-overlay-container cleanable-overlay">
-          <div class="tab-overlay-container left">
-            <div class="sidebar-shadow-box"></div>
-          </div>
+          <!-- Canvas card corners (.canvas-corner): gizmo/handles switch, ribbon pen settings (edit-tools-ribbon.js), point info (point-info-overlay.js), component axes (component-axes-overlay.js). -->
+          <div id="canvas-corner-top-left" class="canvas-corner top-left"></div>
+          <div id="ribbon-pen-settings" class="canvas-corner top-right" hidden></div>
+          <div id="point-info" class="canvas-corner bottom-right"></div>
+          <div id="component-axes" class="canvas-corner bottom-left"></div>
+          <div id="pointer-modes" hidden></div>
           <div class="tool-overlay-container">
-            <div class="tools-overlay">
-              <div id="edit-tools" class="tools-item">
+            <div class="tools-overlay toolbar">
+              <div id="edit-tools" class="toolbar-group">
                 <!-- content will be filled in dynamically -->
               </div>
-              <div id="zoom-tools" class="tools-item">
-                <div class="tool-button" data-tool="zoom-out">
-                  <inline-svg class="tool-icon" src="/images/minus.svg"></inline-svg>
+              <div id="zoom-tools" class="toolbar-group">
+                <div
+                  class="toolbar-select"
+                  data-tool="zoom-out"
+                  data-tooltipposition="bottom"
+                >
+                  <inline-svg class="toolbar-icon" src="zoom-out"></inline-svg>
                 </div>
-                <div class="tool-button" data-tool="zoom-in">
-                  <inline-svg class="tool-icon" src="/images/plus.svg"></inline-svg>
+                <div
+                  class="toolbar-select"
+                  data-tool="zoom-in"
+                  data-tooltipposition="bottom"
+                >
+                  <inline-svg class="toolbar-icon" src="zoom-in"></inline-svg>
                 </div>
-                <div class="tool-button" data-tool="zoom-fit-selection">
-                  <inline-svg class="tool-icon" src="/images/bullseye.svg"></inline-svg>
+                <div
+                  class="toolbar-select"
+                  data-tool="zoom-fit-selection"
+                  data-tooltipposition="bottom"
+                >
+                  <inline-svg class="toolbar-icon" src="center-glyph"></inline-svg>
                 </div>
-                <div class="tool-button" data-tool="toggle-fullscreen">
-                  <inline-svg
-                    class="tool-icon tool-icon--fullscreen-enter tool-icon--hidden"
-                    src="/tabler-icons/maximize.svg"
-                  ></inline-svg>
-                  <inline-svg
-                    class="tool-icon tool-icon--fullscreen-exit tool-icon--hidden"
-                    src="/tabler-icons/minimize.svg"
-                  ></inline-svg>
+                <div
+                  class="toolbar-select"
+                  data-tool="toggle-fullscreen"
+                  data-tooltipposition="bottom"
+                >
+                  <inline-svg class="toolbar-icon" src="full-screen"></inline-svg>
                 </div>
               </div>
             </div>
-          </div>
-          <div class="tab-overlay-container right">
-            <div class="sidebar-shadow-box"></div>
           </div>
         </div>
       </div>
       <div class="sidebar-container cleanable-overlay right">
         <div class="sidebar-resize-gutter" data-grow-direction="left"></div>
+      </div>
+      <div class="tab-pane right cleanable-overlay">
+        <div class="tab-pane-tabs"></div>
       </div>
     </div>
   </body>

@@ -6,6 +6,60 @@ import { getShaper } from "./shaper.js";
 import { consolidateCalls, filterObject, scheduleCalls } from "./utils.ts";
 import { piecewiseLinearMap } from "./var-model.js";
 
+// Feature compilation takes tens of ms, so a worker does it. The editor starts the worker early (views-editor start.js).
+let shaperFontWorker;
+const shaperFontRequests = new Map(); // id -> { args, resolve, reject }
+let shaperFontRequestCount = 0;
+
+export function startShaperFontWorker() {
+  if (shaperFontWorker === undefined) {
+    shaperFontWorker =
+      typeof Worker === "undefined"
+        ? null
+        : new Worker(new URL("./shaper-font-worker.js", import.meta.url), {
+            type: "module",
+          });
+    shaperFontWorker?.addEventListener("message", ({ data }) => {
+      const request = shaperFontRequests.get(data.id);
+      shaperFontRequests.delete(data.id);
+      if ("error" in data) {
+        request.reject(new Error(data.error));
+      } else {
+        request.resolve(data.result);
+      }
+    });
+    // Worker failed to start or return a font: build here.
+    const fallBack = () => {
+      shaperFontWorker = null;
+      const requests = [...shaperFontRequests.values()];
+      shaperFontRequests.clear();
+      for (const { args, resolve, reject } of requests) {
+        try {
+          resolve(buildShaperFont(...args));
+        } catch (error) {
+          reject(error);
+        }
+      }
+    };
+    shaperFontWorker?.addEventListener("error", fallBack);
+    shaperFontWorker?.addEventListener("messageerror", fallBack);
+  }
+  return shaperFontWorker;
+}
+
+function buildShaperFontOffThread(...args) {
+  const worker = startShaperFontWorker();
+  if (!worker) {
+    return buildShaperFont(...args);
+  }
+  const id = ++shaperFontRequestCount;
+  const [unitsPerEm, glyphOrder, options] = args;
+  worker.postMessage({ id, unitsPerEm, glyphOrder, options });
+  return new Promise((resolve, reject) =>
+    shaperFontRequests.set(id, { args, resolve, reject })
+  );
+}
+
 export class ShaperController {
   constructor(fontController, applicationSettingsController) {
     this.fontController = fontController;
@@ -71,17 +125,21 @@ export class ShaperController {
   async getShaper(textShaping) {
     await this.fontController.ensureInitialized;
 
-    const { mark: markGlyphs } = await this.getGlyphClasses();
+    const [
+      { mark: markGlyphs },
+      {
+        glyphOrder,
+        fontData,
+        messages,
+        formattedMessages,
+        insertMarkers,
+        disableEmulation,
+      },
+    ] = await Promise.all([
+      this.getGlyphClasses(),
+      this.getShaperFontData(textShaping),
+    ]);
     const markGlyphsSet = new Set(markGlyphs);
-
-    const {
-      glyphOrder,
-      fontData,
-      messages,
-      formattedMessages,
-      insertMarkers,
-      disableEmulation,
-    } = await this.getShaperFontData(textShaping);
 
     {
       // characterMap closure
@@ -167,31 +225,37 @@ export class ShaperController {
   }
 
   async buildShaperFont(glyphOrder) {
-    const features = await this.fontController.getFeatures();
+    const [features, rawConditionalSubstitutions, glyphClasses] = await Promise.all([
+      this.fontController.getFeatures(),
+      this.fontController.getConditionalSubstitutions(),
+      this.getGlyphClasses(),
+    ]);
     const conditionalSubstitutions = prepareConditionalSubstitutions(
-      await this.fontController.getConditionalSubstitutions(),
+      rawConditionalSubstitutions,
       this.fontController.fontAxes,
       this.fontController.fontAxesSourceSpace,
       this.fontController.glyphMap
     );
 
-    const glyphClasses = await this.getGlyphClasses();
-
     try {
-      return buildShaperFont(this.fontController.unitsPerEm, glyphOrder, {
-        featureSource: features.text,
-        axes: this.fontController.axes.axes
-          .filter((axis) => !axis.values) // Filter out discrete axes
-          .map((axis) => ({
-            tag: axis.tag,
-            minValue: axis.minValue,
-            defaultValue: axis.defaultValue,
-            maxValue: axis.maxValue,
-          })),
-        glyphClasses,
-        conditionalSubstitutions: [conditionalSubstitutions],
-        compileDebg: true,
-      });
+      return await buildShaperFontOffThread(
+        this.fontController.unitsPerEm,
+        glyphOrder,
+        {
+          featureSource: features.text,
+          axes: this.fontController.axes.axes
+            .filter((axis) => !axis.values) // Filter out discrete axes
+            .map((axis) => ({
+              tag: axis.tag,
+              minValue: axis.minValue,
+              defaultValue: axis.defaultValue,
+              maxValue: axis.maxValue,
+            })),
+          glyphClasses,
+          conditionalSubstitutions: [conditionalSubstitutions],
+          compileDebg: true,
+        }
+      );
     } catch (e) {
       console.error(e);
       return {
@@ -241,15 +305,26 @@ export class ShaperController {
   }
 
   async updateAdHocMarkSetFromCachedGlyphs(glyphNames) {
-    // We only need to look at glyphs that we haven't seen before
-    this.updateAdHocMarkSet(
-      glyphNames.filter((glyphName) => !(glyphName in this._adHocMarkGlyphs))
+    // Only unseen glyphs; each is recorded as "not a mark" at once so it is not queued again.
+    const unseen = glyphNames.filter(
+      (glyphName) => !(glyphName in this._adHocMarkGlyphs)
     );
+    for (const glyphName of unseen) {
+      this._adHocMarkGlyphs[glyphName] = false;
+    }
+    this.updateAdHocMarkSet(unseen);
   }
 
-  async getGlyphClasses() {
+  // Kept so the shaper and the plain shaper classify glyphs once.
+  getGlyphClasses() {
     if (!this._glyphClasses) {
-      this._glyphClasses = await this._getGlyphClasses();
+      const glyphClasses = this._getGlyphClasses();
+      this._glyphClasses = glyphClasses;
+      glyphClasses.catch(() => {
+        if (this._glyphClasses === glyphClasses) {
+          delete this._glyphClasses;
+        }
+      });
     }
     return this._glyphClasses;
   }

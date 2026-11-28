@@ -1,0 +1,2221 @@
+[
+  {
+    "name": "open-line-butt-cap",
+    "canonical": {
+      "version": 1,
+      "nextId": 4,
+      "contours": [
+        {
+          "id": 1,
+          "closed": false,
+          "defaultWidth": 80,
+          "singleSided": null,
+          "points": [
+            {
+              "id": 2,
+              "x": 0,
+              "y": 0,
+              "type": null,
+              "smooth": false,
+              "width": {
+                "left": 40,
+                "right": 40,
+                "linked": true
+              },
+              "nudge": {
+                "left": 0,
+                "right": 0
+              },
+              "editable": {
+                "left": false,
+                "right": false
+              },
+              "handleOffsets": {}
+            },
+            {
+              "id": 3,
+              "x": 100,
+              "y": 0,
+              "type": null,
+              "smooth": false,
+              "width": {
+                "left": 40,
+                "right": 40,
+                "linked": true
+              },
+              "nudge": {
+                "left": 0,
+                "right": 0
+              },
+              "editable": {
+                "left": false,
+                "right": false
+              },
+              "handleOffsets": {}
+            }
+          ]
+        }
+      ],
+      "generated": []
+    },
+    "donorInput": {
+      "contours": [
+        {
+          "isClosed": false,
+          "defaultWidth": 80,
+          "singleSided": false,
+          "singleSidedDirection": "left",
+          "capStyle": "butt",
+          "reversed": false,
+          "points": [
+            {
+              "x": 0,
+              "y": 0,
+              "smooth": false,
+              "leftWidth": 40,
+              "rightWidth": 40,
+              "leftNudge": 0,
+              "rightNudge": 0,
+              "leftEditable": false,
+              "rightEditable": false,
+              "corner": null
+            },
+            {
+              "x": 100,
+              "y": 0,
+              "smooth": false,
+              "leftWidth": 40,
+              "rightWidth": 40,
+              "leftNudge": 0,
+              "rightNudge": 0,
+              "leftEditable": false,
+              "rightEditable": false,
+              "corner": null
+            }
+          ]
+        }
+      ]
+    },
+    "expectedContours": [
+      {
+        "points": [
+          {
+            "x": 0,
+            "y": -40,
+            "smooth": false
+          },
+          {
+            "x": 100,
+            "y": -40,
+            "smooth": false
+          },
+          {
+            "x": 100,
+            "y": 40,
+            "smooth": false
+          },
+          {
+            "x": 0,
+            "y": 40,
+            "smooth": false
+          }
+        ],
+        "isClosed": true
+      }
+    ]
+  },
+  {
+    "name": "closed-triangle",
+    "canonical": {
+      "version": 1,
+      "nextId": 5,
+      "contours": [
+        {
+          "id": 1,
+          "closed": true,
+          "defaultWidth": 60,
+          "singleSided": null,
+          "points": [
+            {
+              "id": 2,
+              "x": 0,
+              "y": 0,
+              "type": null,
+              "smooth": false,
+              "width": {
+                "left": 40,
+                "right": 40,
+                "linked": true
+              },
+              "nudge": {
+                "left": 0,
+                "right": 0
+              },
+              "editable": {
+                "left": false,
+                "right": false
+              },
+              "handleOffsets": {}
+            },
+            {
+              "id": 3,
+              "x": 100,
+              "y": 0,
+              "type": null,
+              "smooth": false,
+              "width": {
+                "left": 40,
+                "right": 40,
+                "linked": true
+              },
+              "nudge": {
+                "left": 0,
+                "right": 0
+              },
+              "editable": {
+                "left": false,
+                "right": false
+              },
+              "handleOffsets": {}
+            },
+            {
+              "id": 4,
+              "x": 50,
+              "y": 80,
+              "type": null,
+              "smooth": false,
+              "width": {
+                "left": 40,
+                "right": 40,
+                "linked": true
+              },
+              "nudge": {
+                "left": 0,
+                "right": 0
+              },
+              "editable": {
+                "left": false,
+                "right": false
+              },
+              "handleOffsets": {}
+            }
+          ]
+        }
+      ],
+      "generated": []
+    },
+    "donorInput": {
+      "contours": [
+        {
+          "isClosed": true,
+          "defaultWidth": 60,
+          "singleSided": false,
+          "singleSidedDirection": "left",
+          "capStyle": "butt",
+          "reversed": false,
+          "points": [
+            {
+              "x": 0,
+              "y": 0,
+              "smooth": false,
+              "leftWidth": 40,
+              "rightWidth": 40,
+              "leftNudge": 0,
+              "rightNudge": 0,
+              "leftEditable": false,
+              "rightEditable": false,
+              "corner": null
+            },
+            {
+              "x": 100,
+              "y": 0,
+              "smooth": false,
+              "leftWidth": 40,
+              "rightWidth": 40,
+              "leftNudge": 0,
+              "rightNudge": 0,
+              "leftEditable": false,
+              "rightEditable": false,
+              "corner": null
+            },
+            {
+              "x": 50,
+              "y": 80,
+              "smooth": false,
+              "leftWidth": 40,
+              "rightWidth": 40,
+              "leftNudge": 0,
+              "rightNudge": 0,
+              "leftEditable": false,
+              "rightEditable": false,
+              "corner": null
+            }
+          ]
+        }
+      ]
+    },
+    "expectedContours": [
+      {
+        "points": [
+          {
+            "x": -72,
+            "y": -40,
+            "smooth": false
+          },
+          {
+            "x": 172,
+            "y": -40,
+            "smooth": false
+          },
+          {
+            "x": 50,
+            "y": 155,
+            "smooth": false
+          }
+        ],
+        "isClosed": true
+      },
+      {
+        "points": [
+          {
+            "x": 34,
+            "y": -21,
+            "smooth": false
+          },
+          {
+            "x": 84,
+            "y": 59,
+            "smooth": false
+          },
+          {
+            "x": 16,
+            "y": 59,
+            "smooth": false
+          },
+          {
+            "x": 28,
+            "y": 40,
+            "smooth": false
+          },
+          {
+            "x": 0,
+            "y": 40,
+            "smooth": false
+          }
+        ],
+        "isClosed": true
+      }
+    ]
+  },
+  {
+    "name": "open-cubic-round-cap",
+    "capReference": true,
+    "canonical": {
+      "version": 1,
+      "nextId": 6,
+      "contours": [
+        {
+          "id": 1,
+          "closed": false,
+          "defaultWidth": 70,
+          "singleSided": null,
+          "points": [
+            {
+              "id": 2,
+              "x": 0,
+              "y": 0,
+              "type": null,
+              "smooth": false,
+              "width": {
+                "left": 40,
+                "right": 40,
+                "linked": true
+              },
+              "nudge": {
+                "left": 0,
+                "right": 0
+              },
+              "editable": {
+                "left": false,
+                "right": false
+              },
+              "handleOffsets": {},
+              "capStyle": "round"
+            },
+            {
+              "id": 3,
+              "x": 40,
+              "y": 120,
+              "type": "cubic",
+              "smooth": false
+            },
+            {
+              "id": 4,
+              "x": 120,
+              "y": 120,
+              "type": "cubic",
+              "smooth": false
+            },
+            {
+              "id": 5,
+              "x": 160,
+              "y": 0,
+              "type": null,
+              "smooth": false,
+              "width": {
+                "left": 40,
+                "right": 40,
+                "linked": true
+              },
+              "nudge": {
+                "left": 0,
+                "right": 0
+              },
+              "editable": {
+                "left": false,
+                "right": false
+              },
+              "handleOffsets": {},
+              "capStyle": "round"
+            }
+          ]
+        }
+      ],
+      "generated": []
+    },
+    "donorInput": {
+      "contours": [
+        {
+          "isClosed": false,
+          "defaultWidth": 70,
+          "singleSided": false,
+          "singleSidedDirection": "left",
+          "capStyle": "butt",
+          "reversed": false,
+          "points": [
+            {
+              "x": 0,
+              "y": 0,
+              "smooth": false,
+              "leftWidth": 40,
+              "rightWidth": 40,
+              "leftNudge": 0,
+              "rightNudge": 0,
+              "leftEditable": false,
+              "rightEditable": false,
+              "corner": null,
+              "capStyle": "round"
+            },
+            {
+              "x": 40,
+              "y": 120,
+              "smooth": false,
+              "type": "cubic"
+            },
+            {
+              "x": 120,
+              "y": 120,
+              "smooth": false,
+              "type": "cubic"
+            },
+            {
+              "x": 160,
+              "y": 0,
+              "smooth": false,
+              "leftWidth": 40,
+              "rightWidth": 40,
+              "leftNudge": 0,
+              "rightNudge": 0,
+              "leftEditable": false,
+              "rightEditable": false,
+              "corner": null,
+              "capStyle": "round"
+            }
+          ]
+        }
+      ]
+    },
+    "expectedContours": [
+      {
+        "points": [
+          {
+            "x": 45,
+            "y": 6,
+            "smooth": false
+          },
+          {
+            "x": 68,
+            "y": 64,
+            "type": "cubic"
+          },
+          {
+            "x": 91,
+            "y": 64,
+            "type": "cubic"
+          },
+          {
+            "x": 115,
+            "y": 5,
+            "smooth": true
+          },
+          {
+            "x": 120,
+            "y": -5,
+            "type": "cubic"
+          },
+          {
+            "x": 131,
+            "y": -11,
+            "type": "cubic"
+          },
+          {
+            "x": 141,
+            "y": -7,
+            "smooth": true,
+            "skipColinear": true
+          },
+          {
+            "x": 179,
+            "y": 7,
+            "smooth": true,
+            "skipColinear": true
+          },
+          {
+            "x": 190,
+            "y": 11,
+            "type": "cubic"
+          },
+          {
+            "x": 195,
+            "y": 22,
+            "type": "cubic"
+          },
+          {
+            "x": 191,
+            "y": 32,
+            "smooth": false
+          },
+          {
+            "x": 191,
+            "y": 32,
+            "smooth": false
+          },
+          {
+            "x": 138,
+            "y": 164,
+            "type": "cubic"
+          },
+          {
+            "x": 22,
+            "y": 164,
+            "type": "cubic"
+          },
+          {
+            "x": -31,
+            "y": 32,
+            "smooth": true
+          },
+          {
+            "x": -35,
+            "y": 22,
+            "type": "cubic"
+          },
+          {
+            "x": -30,
+            "y": 11,
+            "type": "cubic"
+          },
+          {
+            "x": -19,
+            "y": 7,
+            "smooth": true,
+            "skipColinear": true
+          },
+          {
+            "x": 19,
+            "y": -7,
+            "smooth": true,
+            "skipColinear": true
+          },
+          {
+            "x": 29,
+            "y": -11,
+            "type": "cubic"
+          },
+          {
+            "x": 41,
+            "y": -5,
+            "type": "cubic"
+          },
+          {
+            "x": 45,
+            "y": 6,
+            "smooth": false
+          }
+        ],
+        "isClosed": true
+      }
+    ]
+  },
+  {
+    "name": "open-cubic-butt-cap",
+    "canonical": {
+      "version": 1,
+      "nextId": 6,
+      "contours": [
+        {
+          "id": 1,
+          "closed": false,
+          "defaultWidth": 70,
+          "singleSided": null,
+          "points": [
+            {
+              "id": 2,
+              "x": 0,
+              "y": 0,
+              "type": null,
+              "smooth": false,
+              "width": {
+                "left": 40,
+                "right": 40,
+                "linked": true
+              },
+              "nudge": {
+                "left": 0,
+                "right": 0
+              },
+              "editable": {
+                "left": false,
+                "right": false
+              },
+              "handleOffsets": {}
+            },
+            {
+              "id": 3,
+              "x": 40,
+              "y": 120,
+              "type": "cubic",
+              "smooth": false
+            },
+            {
+              "id": 4,
+              "x": 120,
+              "y": 120,
+              "type": "cubic",
+              "smooth": false
+            },
+            {
+              "id": 5,
+              "x": 160,
+              "y": 0,
+              "type": null,
+              "smooth": false,
+              "width": {
+                "left": 40,
+                "right": 40,
+                "linked": true
+              },
+              "nudge": {
+                "left": 0,
+                "right": 0
+              },
+              "editable": {
+                "left": false,
+                "right": false
+              },
+              "handleOffsets": {}
+            }
+          ]
+        }
+      ],
+      "generated": []
+    },
+    "donorInput": {
+      "contours": [
+        {
+          "isClosed": false,
+          "defaultWidth": 70,
+          "singleSided": false,
+          "singleSidedDirection": "left",
+          "capStyle": "butt",
+          "reversed": false,
+          "points": [
+            {
+              "x": 0,
+              "y": 0,
+              "smooth": false,
+              "leftWidth": 40,
+              "rightWidth": 40,
+              "leftNudge": 0,
+              "rightNudge": 0,
+              "leftEditable": false,
+              "rightEditable": false,
+              "corner": null
+            },
+            {
+              "x": 40,
+              "y": 120,
+              "smooth": false,
+              "type": "cubic"
+            },
+            {
+              "x": 120,
+              "y": 120,
+              "smooth": false,
+              "type": "cubic"
+            },
+            {
+              "x": 160,
+              "y": 0,
+              "smooth": false,
+              "leftWidth": 40,
+              "rightWidth": 40,
+              "leftNudge": 0,
+              "rightNudge": 0,
+              "leftEditable": false,
+              "rightEditable": false,
+              "corner": null
+            }
+          ]
+        }
+      ]
+    },
+    "expectedContours": [
+      {
+        "points": [
+          {
+            "x": 38,
+            "y": -13,
+            "smooth": false
+          },
+          {
+            "x": 66,
+            "y": 70,
+            "type": "cubic"
+          },
+          {
+            "x": 94,
+            "y": 70,
+            "type": "cubic"
+          },
+          {
+            "x": 122,
+            "y": -13,
+            "smooth": false
+          },
+          {
+            "x": 198,
+            "y": 13,
+            "smooth": false
+          },
+          {
+            "x": 146,
+            "y": 170,
+            "type": "cubic"
+          },
+          {
+            "x": 14,
+            "y": 170,
+            "type": "cubic"
+          },
+          {
+            "x": -38,
+            "y": 13,
+            "smooth": false
+          }
+        ],
+        "isClosed": true
+      }
+    ]
+  },
+  {
+    "name": "open-smooth-cubic-junction",
+    "canonical": {
+      "version": 1,
+      "nextId": 9,
+      "contours": [
+        {
+          "id": 1,
+          "closed": false,
+          "defaultWidth": 60,
+          "singleSided": null,
+          "points": [
+            {
+              "id": 2,
+              "x": 0,
+              "y": 0,
+              "type": null,
+              "smooth": false,
+              "width": {
+                "left": 40,
+                "right": 40,
+                "linked": true
+              },
+              "nudge": {
+                "left": 0,
+                "right": 0
+              },
+              "editable": {
+                "left": false,
+                "right": false
+              },
+              "handleOffsets": {}
+            },
+            {
+              "id": 3,
+              "x": 20,
+              "y": 40,
+              "type": "cubic",
+              "smooth": false
+            },
+            {
+              "id": 4,
+              "x": 50,
+              "y": 40,
+              "type": "cubic",
+              "smooth": false
+            },
+            {
+              "id": 5,
+              "x": 60,
+              "y": 60,
+              "type": null,
+              "smooth": true,
+              "width": {
+                "left": 40,
+                "right": 40,
+                "linked": true
+              },
+              "nudge": {
+                "left": 0,
+                "right": 0
+              },
+              "editable": {
+                "left": false,
+                "right": false
+              },
+              "handleOffsets": {}
+            },
+            {
+              "id": 6,
+              "x": 70,
+              "y": 80,
+              "type": "cubic",
+              "smooth": false
+            },
+            {
+              "id": 7,
+              "x": 100,
+              "y": 100,
+              "type": "cubic",
+              "smooth": false
+            },
+            {
+              "id": 8,
+              "x": 120,
+              "y": 60,
+              "type": null,
+              "smooth": false,
+              "width": {
+                "left": 40,
+                "right": 40,
+                "linked": true
+              },
+              "nudge": {
+                "left": 0,
+                "right": 0
+              },
+              "editable": {
+                "left": false,
+                "right": false
+              },
+              "handleOffsets": {}
+            }
+          ]
+        }
+      ],
+      "generated": []
+    },
+    "donorInput": {
+      "contours": [
+        {
+          "isClosed": false,
+          "defaultWidth": 60,
+          "singleSided": false,
+          "singleSidedDirection": "left",
+          "capStyle": "butt",
+          "reversed": false,
+          "points": [
+            {
+              "x": 0,
+              "y": 0,
+              "smooth": false,
+              "leftWidth": 40,
+              "rightWidth": 40,
+              "leftNudge": 0,
+              "rightNudge": 0,
+              "leftEditable": false,
+              "rightEditable": false,
+              "corner": null
+            },
+            {
+              "x": 20,
+              "y": 40,
+              "smooth": false,
+              "type": "cubic"
+            },
+            {
+              "x": 50,
+              "y": 40,
+              "smooth": false,
+              "type": "cubic"
+            },
+            {
+              "x": 60,
+              "y": 60,
+              "smooth": true,
+              "leftWidth": 40,
+              "rightWidth": 40,
+              "leftNudge": 0,
+              "rightNudge": 0,
+              "leftEditable": false,
+              "rightEditable": false,
+              "corner": null
+            },
+            {
+              "x": 70,
+              "y": 80,
+              "smooth": false,
+              "type": "cubic"
+            },
+            {
+              "x": 100,
+              "y": 100,
+              "smooth": false,
+              "type": "cubic"
+            },
+            {
+              "x": 120,
+              "y": 60,
+              "smooth": false,
+              "leftWidth": 40,
+              "rightWidth": 40,
+              "leftNudge": 0,
+              "rightNudge": 0,
+              "leftEditable": false,
+              "rightEditable": false,
+              "corner": null
+            }
+          ]
+        }
+      ]
+    },
+    "expectedContours": [
+      {
+        "points": [
+          {
+            "x": 36,
+            "y": -18,
+            "smooth": false
+          },
+          {
+            "x": 52,
+            "y": 15,
+            "type": "cubic"
+          },
+          {
+            "x": 78,
+            "y": 6,
+            "type": "cubic"
+          },
+          {
+            "x": 96,
+            "y": 42,
+            "smooth": true
+          },
+          {
+            "x": 96,
+            "y": 43,
+            "type": "cubic"
+          },
+          {
+            "x": 83,
+            "y": 43,
+            "type": "cubic"
+          },
+          {
+            "x": 84,
+            "y": 42,
+            "smooth": false
+          },
+          {
+            "x": 156,
+            "y": 78,
+            "smooth": false
+          },
+          {
+            "x": 122,
+            "y": 146,
+            "type": "cubic"
+          },
+          {
+            "x": 50,
+            "y": 131,
+            "type": "cubic"
+          },
+          {
+            "x": 24,
+            "y": 78,
+            "smooth": true
+          },
+          {
+            "x": 22,
+            "y": 73,
+            "type": "cubic"
+          },
+          {
+            "x": -12,
+            "y": 66,
+            "type": "cubic"
+          },
+          {
+            "x": -36,
+            "y": 18,
+            "smooth": false
+          }
+        ],
+        "isClosed": true
+      }
+    ]
+  },
+  {
+    "name": "mutually-controlled-straight",
+    "canonical": {
+      "version": 1,
+      "nextId": 10,
+      "contours": [
+        {
+          "id": 1,
+          "closed": false,
+          "defaultWidth": 40,
+          "singleSided": null,
+          "points": [
+            {
+              "id": 2,
+              "x": 0,
+              "y": 0,
+              "type": null,
+              "smooth": false,
+              "width": {
+                "left": 40,
+                "right": 40,
+                "linked": true
+              },
+              "nudge": {
+                "left": 0,
+                "right": 0
+              },
+              "editable": {
+                "left": false,
+                "right": false
+              },
+              "handleOffsets": {}
+            },
+            {
+              "id": 3,
+              "x": 10,
+              "y": 50,
+              "type": "cubic",
+              "smooth": false
+            },
+            {
+              "id": 4,
+              "x": 20,
+              "y": 40,
+              "type": "cubic",
+              "smooth": false
+            },
+            {
+              "id": 5,
+              "x": 60,
+              "y": 60,
+              "type": null,
+              "smooth": true,
+              "width": {
+                "left": 30,
+                "right": 30
+              },
+              "nudge": {
+                "left": 0,
+                "right": 0
+              },
+              "editable": {
+                "left": false,
+                "right": false
+              },
+              "handleOffsets": {}
+            },
+            {
+              "id": 6,
+              "x": 140,
+              "y": 100,
+              "type": null,
+              "smooth": true,
+              "width": {
+                "left": 18,
+                "right": 18
+              },
+              "nudge": {
+                "left": 0,
+                "right": 0
+              },
+              "editable": {
+                "left": false,
+                "right": false
+              },
+              "handleOffsets": {}
+            },
+            {
+              "id": 7,
+              "x": 180,
+              "y": 120,
+              "type": "cubic",
+              "smooth": false
+            },
+            {
+              "id": 8,
+              "x": 190,
+              "y": 60,
+              "type": "cubic",
+              "smooth": false
+            },
+            {
+              "id": 9,
+              "x": 200,
+              "y": 0,
+              "type": null,
+              "smooth": false,
+              "width": {
+                "left": 40,
+                "right": 40,
+                "linked": true
+              },
+              "nudge": {
+                "left": 0,
+                "right": 0
+              },
+              "editable": {
+                "left": false,
+                "right": false
+              },
+              "handleOffsets": {}
+            }
+          ]
+        }
+      ],
+      "generated": []
+    },
+    "donorInput": {
+      "contours": [
+        {
+          "isClosed": false,
+          "defaultWidth": 40,
+          "singleSided": false,
+          "singleSidedDirection": "left",
+          "capStyle": "butt",
+          "reversed": false,
+          "points": [
+            {
+              "x": 0,
+              "y": 0,
+              "smooth": false,
+              "leftWidth": 40,
+              "rightWidth": 40,
+              "leftNudge": 0,
+              "rightNudge": 0,
+              "leftEditable": false,
+              "rightEditable": false,
+              "corner": null
+            },
+            {
+              "x": 10,
+              "y": 50,
+              "smooth": false,
+              "type": "cubic"
+            },
+            {
+              "x": 20,
+              "y": 40,
+              "smooth": false,
+              "type": "cubic"
+            },
+            {
+              "x": 60,
+              "y": 60,
+              "smooth": true,
+              "leftWidth": 30,
+              "rightWidth": 30,
+              "leftNudge": 0,
+              "rightNudge": 0,
+              "leftEditable": false,
+              "rightEditable": false,
+              "corner": null
+            },
+            {
+              "x": 140,
+              "y": 100,
+              "smooth": true,
+              "leftWidth": 18,
+              "rightWidth": 18,
+              "leftNudge": 0,
+              "rightNudge": 0,
+              "leftEditable": false,
+              "rightEditable": false,
+              "corner": null
+            },
+            {
+              "x": 180,
+              "y": 120,
+              "smooth": false,
+              "type": "cubic"
+            },
+            {
+              "x": 190,
+              "y": 60,
+              "smooth": false,
+              "type": "cubic"
+            },
+            {
+              "x": 200,
+              "y": 0,
+              "smooth": false,
+              "leftWidth": 40,
+              "rightWidth": 40,
+              "leftNudge": 0,
+              "rightNudge": 0,
+              "leftEditable": false,
+              "rightEditable": false,
+              "corner": null
+            }
+          ]
+        }
+      ]
+    },
+    "expectedContours": [
+      {
+        "points": [
+          {
+            "x": 39,
+            "y": -7,
+            "smooth": false
+          },
+          {
+            "x": 43,
+            "y": 25,
+            "type": "cubic"
+          },
+          {
+            "x": 43,
+            "y": 25,
+            "type": "cubic"
+          },
+          {
+            "x": 71,
+            "y": 39,
+            "smooth": true
+          },
+          {
+            "x": 151,
+            "y": 79,
+            "smooth": true
+          },
+          {
+            "x": 175,
+            "y": 91,
+            "type": "cubic"
+          },
+          {
+            "x": 157,
+            "y": 25,
+            "type": "cubic"
+          },
+          {
+            "x": 161,
+            "y": -7,
+            "smooth": false
+          },
+          {
+            "x": 239,
+            "y": 7,
+            "smooth": false
+          },
+          {
+            "x": 227,
+            "y": 74,
+            "type": "cubic"
+          },
+          {
+            "x": 196,
+            "y": 154,
+            "type": "cubic"
+          },
+          {
+            "x": 129,
+            "y": 121,
+            "smooth": true
+          },
+          {
+            "x": 49,
+            "y": 81,
+            "smooth": true
+          },
+          {
+            "x": -15,
+            "y": 49,
+            "type": "cubic"
+          },
+          {
+            "x": -33,
+            "y": 40,
+            "type": "cubic"
+          },
+          {
+            "x": -39,
+            "y": 8,
+            "smooth": false
+          }
+        ],
+        "isClosed": true
+      }
+    ]
+  },
+  {
+    "name": "one-ended-controlled-straight",
+    "canonical": {
+      "version": 1,
+      "nextId": 10,
+      "contours": [
+        {
+          "id": 1,
+          "closed": false,
+          "defaultWidth": 40,
+          "singleSided": null,
+          "points": [
+            {
+              "id": 2,
+              "x": 0,
+              "y": 0,
+              "type": null,
+              "smooth": false,
+              "width": {
+                "left": 40,
+                "right": 40,
+                "linked": true
+              },
+              "nudge": {
+                "left": 0,
+                "right": 0
+              },
+              "editable": {
+                "left": false,
+                "right": false
+              },
+              "handleOffsets": {}
+            },
+            {
+              "id": 3,
+              "x": 10,
+              "y": 50,
+              "type": "cubic",
+              "smooth": false
+            },
+            {
+              "id": 4,
+              "x": 20,
+              "y": 40,
+              "type": "cubic",
+              "smooth": false
+            },
+            {
+              "id": 5,
+              "x": 60,
+              "y": 60,
+              "type": null,
+              "smooth": true,
+              "width": {
+                "left": 30,
+                "right": 30
+              },
+              "nudge": {
+                "left": 0,
+                "right": 0
+              },
+              "editable": {
+                "left": false,
+                "right": false
+              },
+              "handleOffsets": {}
+            },
+            {
+              "id": 6,
+              "x": 140,
+              "y": 100,
+              "type": null,
+              "smooth": false,
+              "width": {
+                "left": 18,
+                "right": 18
+              },
+              "nudge": {
+                "left": 0,
+                "right": 0
+              },
+              "editable": {
+                "left": false,
+                "right": false
+              },
+              "handleOffsets": {}
+            },
+            {
+              "id": 7,
+              "x": 200,
+              "y": 160,
+              "type": "cubic",
+              "smooth": false
+            },
+            {
+              "id": 8,
+              "x": 240,
+              "y": 60,
+              "type": "cubic",
+              "smooth": false
+            },
+            {
+              "id": 9,
+              "x": 200,
+              "y": 0,
+              "type": null,
+              "smooth": false,
+              "width": {
+                "left": 40,
+                "right": 40,
+                "linked": true
+              },
+              "nudge": {
+                "left": 0,
+                "right": 0
+              },
+              "editable": {
+                "left": false,
+                "right": false
+              },
+              "handleOffsets": {}
+            }
+          ]
+        }
+      ],
+      "generated": []
+    },
+    "donorInput": {
+      "contours": [
+        {
+          "isClosed": false,
+          "defaultWidth": 40,
+          "singleSided": false,
+          "singleSidedDirection": "left",
+          "capStyle": "butt",
+          "reversed": false,
+          "points": [
+            {
+              "x": 0,
+              "y": 0,
+              "smooth": false,
+              "leftWidth": 40,
+              "rightWidth": 40,
+              "leftNudge": 0,
+              "rightNudge": 0,
+              "leftEditable": false,
+              "rightEditable": false,
+              "corner": null
+            },
+            {
+              "x": 10,
+              "y": 50,
+              "smooth": false,
+              "type": "cubic"
+            },
+            {
+              "x": 20,
+              "y": 40,
+              "smooth": false,
+              "type": "cubic"
+            },
+            {
+              "x": 60,
+              "y": 60,
+              "smooth": true,
+              "leftWidth": 30,
+              "rightWidth": 30,
+              "leftNudge": 0,
+              "rightNudge": 0,
+              "leftEditable": false,
+              "rightEditable": false,
+              "corner": null
+            },
+            {
+              "x": 140,
+              "y": 100,
+              "smooth": false,
+              "leftWidth": 18,
+              "rightWidth": 18,
+              "leftNudge": 0,
+              "rightNudge": 0,
+              "leftEditable": false,
+              "rightEditable": false,
+              "corner": null
+            },
+            {
+              "x": 200,
+              "y": 160,
+              "smooth": false,
+              "type": "cubic"
+            },
+            {
+              "x": 240,
+              "y": 60,
+              "smooth": false,
+              "type": "cubic"
+            },
+            {
+              "x": 200,
+              "y": 0,
+              "smooth": false,
+              "leftWidth": 40,
+              "rightWidth": 40,
+              "leftNudge": 0,
+              "rightNudge": 0,
+              "leftEditable": false,
+              "rightEditable": false,
+              "corner": null
+            }
+          ]
+        }
+      ]
+    },
+    "expectedContours": [
+      {
+        "points": [
+          {
+            "x": 39,
+            "y": -7,
+            "smooth": false
+          },
+          {
+            "x": 43,
+            "y": 25,
+            "type": "cubic"
+          },
+          {
+            "x": 43,
+            "y": 25,
+            "type": "cubic"
+          },
+          {
+            "x": 71,
+            "y": 39,
+            "smooth": true
+          },
+          {
+            "x": 154,
+            "y": 80,
+            "smooth": false
+          },
+          {
+            "x": 188,
+            "y": 114,
+            "type": "cubic"
+          },
+          {
+            "x": 190,
+            "y": 56,
+            "type": "cubic"
+          },
+          {
+            "x": 167,
+            "y": 22,
+            "smooth": false
+          },
+          {
+            "x": 233,
+            "y": -22,
+            "smooth": false
+          },
+          {
+            "x": 290,
+            "y": 62,
+            "type": "cubic"
+          },
+          {
+            "x": 216,
+            "y": 207,
+            "type": "cubic"
+          },
+          {
+            "x": 125,
+            "y": 119,
+            "smooth": false
+          },
+          {
+            "x": 49,
+            "y": 81,
+            "smooth": true
+          },
+          {
+            "x": -15,
+            "y": 49,
+            "type": "cubic"
+          },
+          {
+            "x": -33,
+            "y": 40,
+            "type": "cubic"
+          },
+          {
+            "x": -39,
+            "y": 8,
+            "smooth": false
+          }
+        ],
+        "isClosed": true
+      }
+    ]
+  },
+  {
+    "name": "single-sided-left",
+    "canonical": {
+      "version": 1,
+      "nextId": 4,
+      "contours": [
+        {
+          "id": 1,
+          "closed": false,
+          "defaultWidth": 80,
+          "singleSided": "left",
+          "points": [
+            {
+              "id": 2,
+              "x": 0,
+              "y": 0,
+              "type": null,
+              "smooth": false,
+              "width": {
+                "left": 40,
+                "right": 40,
+                "linked": true
+              },
+              "nudge": {
+                "left": 0,
+                "right": 0
+              },
+              "editable": {
+                "left": false,
+                "right": false
+              },
+              "handleOffsets": {}
+            },
+            {
+              "id": 3,
+              "x": 120,
+              "y": 0,
+              "type": null,
+              "smooth": false,
+              "width": {
+                "left": 40,
+                "right": 40,
+                "linked": true
+              },
+              "nudge": {
+                "left": 0,
+                "right": 0
+              },
+              "editable": {
+                "left": false,
+                "right": false
+              },
+              "handleOffsets": {}
+            }
+          ]
+        }
+      ],
+      "generated": []
+    },
+    "donorInput": {
+      "contours": [
+        {
+          "isClosed": false,
+          "defaultWidth": 80,
+          "singleSided": true,
+          "singleSidedDirection": "left",
+          "capStyle": "butt",
+          "reversed": false,
+          "points": [
+            {
+              "x": 0,
+              "y": 0,
+              "smooth": false,
+              "leftWidth": 40,
+              "rightWidth": 40,
+              "leftNudge": 0,
+              "rightNudge": 0,
+              "leftEditable": false,
+              "rightEditable": false,
+              "corner": null
+            },
+            {
+              "x": 120,
+              "y": 0,
+              "smooth": false,
+              "leftWidth": 40,
+              "rightWidth": 40,
+              "leftNudge": 0,
+              "rightNudge": 0,
+              "leftEditable": false,
+              "rightEditable": false,
+              "corner": null
+            }
+          ]
+        }
+      ]
+    },
+    "expectedContours": [
+      {
+        "points": [
+          {
+            "x": 0,
+            "y": -80,
+            "smooth": false
+          },
+          {
+            "x": 120,
+            "y": -80,
+            "smooth": false
+          },
+          {
+            "x": 120,
+            "y": 0,
+            "smooth": false
+          },
+          {
+            "x": 0,
+            "y": 0,
+            "smooth": false
+          }
+        ],
+        "isClosed": true
+      }
+    ]
+  },
+  {
+    "name": "asymmetric-editable-nudge",
+    "canonical": {
+      "version": 1,
+      "nextId": 4,
+      "contours": [
+        {
+          "id": 1,
+          "closed": false,
+          "defaultWidth": 80,
+          "singleSided": null,
+          "points": [
+            {
+              "id": 2,
+              "x": 0,
+              "y": 0,
+              "type": null,
+              "smooth": false,
+              "width": {
+                "left": 20,
+                "right": 45,
+                "linked": false
+              },
+              "nudge": {
+                "left": 8,
+                "right": -6
+              },
+              "editable": {
+                "left": true,
+                "right": true
+              },
+              "handleOffsets": {}
+            },
+            {
+              "id": 3,
+              "x": 140,
+              "y": 0,
+              "type": null,
+              "smooth": false,
+              "width": {
+                "left": 35,
+                "right": 10,
+                "linked": false
+              },
+              "nudge": {
+                "left": -4,
+                "right": 5
+              },
+              "editable": {
+                "left": true,
+                "right": true
+              },
+              "handleOffsets": {}
+            }
+          ]
+        }
+      ],
+      "generated": []
+    },
+    "donorInput": {
+      "contours": [
+        {
+          "isClosed": false,
+          "defaultWidth": 80,
+          "singleSided": false,
+          "singleSidedDirection": "left",
+          "capStyle": "butt",
+          "reversed": false,
+          "points": [
+            {
+              "x": 0,
+              "y": 0,
+              "smooth": false,
+              "leftWidth": 20,
+              "rightWidth": 45,
+              "leftNudge": 8,
+              "rightNudge": -6,
+              "leftEditable": true,
+              "rightEditable": true,
+              "corner": null
+            },
+            {
+              "x": 140,
+              "y": 0,
+              "smooth": false,
+              "leftWidth": 35,
+              "rightWidth": 10,
+              "leftNudge": -4,
+              "rightNudge": 5,
+              "leftEditable": true,
+              "rightEditable": true,
+              "corner": null
+            }
+          ]
+        }
+      ]
+    },
+    "expectedContours": [
+      {
+        "points": [
+          {
+            "x": 8,
+            "y": -20,
+            "smooth": false
+          },
+          {
+            "x": 136,
+            "y": -35,
+            "smooth": false
+          },
+          {
+            "x": 145,
+            "y": 10,
+            "smooth": false
+          },
+          {
+            "x": -6,
+            "y": 45,
+            "smooth": false
+          }
+        ],
+        "isClosed": true
+      }
+    ]
+  },
+  {
+    "name": "nudged-cubic-endpoints",
+    "canonical": {
+      "version": 1,
+      "nextId": 6,
+      "contours": [
+        {
+          "id": 1,
+          "closed": false,
+          "defaultWidth": 40,
+          "singleSided": null,
+          "points": [
+            {
+              "id": 2,
+              "x": 0,
+              "y": 0,
+              "type": null,
+              "smooth": false,
+              "width": {
+                "left": 20,
+                "right": 20
+              },
+              "nudge": {
+                "left": 17,
+                "right": -9
+              },
+              "editable": {
+                "left": true,
+                "right": true
+              },
+              "handleOffsets": {}
+            },
+            {
+              "id": 3,
+              "x": 40,
+              "y": 60,
+              "type": "cubic",
+              "smooth": false
+            },
+            {
+              "id": 4,
+              "x": 120,
+              "y": 60,
+              "type": "cubic",
+              "smooth": false
+            },
+            {
+              "id": 5,
+              "x": 160,
+              "y": 0,
+              "type": null,
+              "smooth": false,
+              "width": {
+                "left": 20,
+                "right": 20
+              },
+              "nudge": {
+                "left": -11,
+                "right": 6
+              },
+              "editable": {
+                "left": true,
+                "right": true
+              },
+              "handleOffsets": {}
+            }
+          ]
+        }
+      ],
+      "generated": []
+    },
+    "donorInput": {
+      "contours": [
+        {
+          "isClosed": false,
+          "defaultWidth": 40,
+          "singleSided": false,
+          "singleSidedDirection": "left",
+          "capStyle": "butt",
+          "reversed": false,
+          "points": [
+            {
+              "x": 0,
+              "y": 0,
+              "smooth": false,
+              "leftWidth": 20,
+              "rightWidth": 20,
+              "leftNudge": 17,
+              "rightNudge": -9,
+              "leftEditable": true,
+              "rightEditable": true,
+              "corner": null
+            },
+            {
+              "x": 40,
+              "y": 60,
+              "smooth": false,
+              "type": "cubic"
+            },
+            {
+              "x": 120,
+              "y": 60,
+              "smooth": false,
+              "type": "cubic"
+            },
+            {
+              "x": 160,
+              "y": 0,
+              "smooth": false,
+              "leftWidth": 20,
+              "rightWidth": 20,
+              "leftNudge": -11,
+              "rightNudge": 6,
+              "leftEditable": true,
+              "rightEditable": true,
+              "corner": null
+            }
+          ]
+        }
+      ]
+    },
+    "expectedContours": [
+      {
+        "points": [
+          {
+            "x": 26,
+            "y": 3,
+            "smooth": false
+          },
+          {
+            "x": 49,
+            "y": 37,
+            "type": "cubic"
+          },
+          {
+            "x": 111,
+            "y": 37,
+            "type": "cubic"
+          },
+          {
+            "x": 137,
+            "y": -2,
+            "smooth": false
+          },
+          {
+            "x": 180,
+            "y": 6,
+            "smooth": false
+          },
+          {
+            "x": 129,
+            "y": 83,
+            "type": "cubic"
+          },
+          {
+            "x": 31,
+            "y": 83,
+            "type": "cubic"
+          },
+          {
+            "x": -22,
+            "y": 4,
+            "smooth": false
+          }
+        ],
+        "isClosed": true
+      }
+    ]
+  },
+  {
+    "name": "detached-handle-offsets",
+    "canonical": {
+      "version": 1,
+      "nextId": 6,
+      "contours": [
+        {
+          "id": 1,
+          "closed": false,
+          "defaultWidth": 80,
+          "singleSided": null,
+          "points": [
+            {
+              "id": 2,
+              "x": 0,
+              "y": 0,
+              "type": null,
+              "smooth": false,
+              "width": {
+                "left": 40,
+                "right": 40,
+                "linked": true
+              },
+              "nudge": {
+                "left": 0,
+                "right": 0
+              },
+              "editable": {
+                "left": true,
+                "right": true
+              },
+              "handleOffsets": {
+                "leftOut": {
+                  "x": -12,
+                  "y": 20,
+                  "detached": true
+                },
+                "rightOut": {
+                  "x": 12,
+                  "y": -16,
+                  "detached": true
+                }
+              }
+            },
+            {
+              "id": 3,
+              "x": 40,
+              "y": 90,
+              "type": "cubic",
+              "smooth": false
+            },
+            {
+              "id": 4,
+              "x": 100,
+              "y": 90,
+              "type": "cubic",
+              "smooth": false
+            },
+            {
+              "id": 5,
+              "x": 140,
+              "y": 0,
+              "type": null,
+              "smooth": false,
+              "width": {
+                "left": 40,
+                "right": 40,
+                "linked": true
+              },
+              "nudge": {
+                "left": 0,
+                "right": 0
+              },
+              "editable": {
+                "left": true,
+                "right": true
+              },
+              "handleOffsets": {
+                "leftIn": {
+                  "x": 10,
+                  "y": 22,
+                  "detached": true
+                },
+                "rightIn": {
+                  "x": -10,
+                  "y": -18,
+                  "detached": true
+                }
+              }
+            }
+          ]
+        }
+      ],
+      "generated": []
+    },
+    "donorInput": {
+      "contours": [
+        {
+          "isClosed": false,
+          "defaultWidth": 80,
+          "singleSided": false,
+          "singleSidedDirection": "left",
+          "capStyle": "butt",
+          "reversed": false,
+          "points": [
+            {
+              "x": 0,
+              "y": 0,
+              "smooth": false,
+              "leftWidth": 40,
+              "rightWidth": 40,
+              "leftNudge": 0,
+              "rightNudge": 0,
+              "leftEditable": true,
+              "rightEditable": true,
+              "corner": null,
+              "leftHandleOutOffsetX": -12,
+              "leftHandleOutOffsetY": 20,
+              "leftHandleOutDetached": true,
+              "leftHandleDetached": true,
+              "rightHandleOutOffsetX": 12,
+              "rightHandleOutOffsetY": -16,
+              "rightHandleOutDetached": true,
+              "rightHandleDetached": true
+            },
+            {
+              "x": 40,
+              "y": 90,
+              "smooth": false,
+              "type": "cubic"
+            },
+            {
+              "x": 100,
+              "y": 90,
+              "smooth": false,
+              "type": "cubic"
+            },
+            {
+              "x": 140,
+              "y": 0,
+              "smooth": false,
+              "leftWidth": 40,
+              "rightWidth": 40,
+              "leftNudge": 0,
+              "rightNudge": 0,
+              "leftEditable": true,
+              "rightEditable": true,
+              "corner": null,
+              "leftHandleInOffsetX": 10,
+              "leftHandleInOffsetY": 22,
+              "leftHandleInDetached": true,
+              "leftHandleDetached": true,
+              "rightHandleInOffsetX": -10,
+              "rightHandleInOffsetY": -18,
+              "rightHandleInDetached": true,
+              "rightHandleDetached": true
+            }
+          ]
+        }
+      ]
+    },
+    "expectedContours": [
+      {
+        "points": [
+          {
+            "x": 37,
+            "y": -16,
+            "smooth": false
+          },
+          {
+            "x": 42,
+            "y": -4,
+            "type": "cubic"
+          },
+          {
+            "x": 96,
+            "y": -1,
+            "type": "cubic"
+          },
+          {
+            "x": 103,
+            "y": -16,
+            "smooth": false
+          },
+          {
+            "x": 177,
+            "y": 16,
+            "smooth": false
+          },
+          {
+            "x": 177,
+            "y": 16,
+            "type": "cubic"
+          },
+          {
+            "x": -37,
+            "y": 16,
+            "type": "cubic"
+          },
+          {
+            "x": -37,
+            "y": 16,
+            "smooth": false
+          }
+        ],
+        "isClosed": true
+      }
+    ]
+  }
+]

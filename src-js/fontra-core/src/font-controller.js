@@ -15,6 +15,7 @@ import { StaticGlyphController, VariableGlyphController } from "./glyph-controll
 import { KerningController } from "./kerning-controller.js";
 import { LRUCache } from "./lru-cache.js";
 import { ObservableController } from "./observable-object.ts";
+import { PendingEdits } from "./pending-edits.js";
 import { setPopFirst } from "./set-ops.js";
 import { TaskPool } from "./task-pool.js";
 import {
@@ -69,23 +70,55 @@ export class FontController {
     this.undoStacks = {}; // glyph name -> undo stack
     this.readOnly = true;
     this._glyphsPromiseCacheChanged = new ObservableController({ counter: 0 });
+    // In-flight mutating requests, so a close can wait for a real save. See desktop-close.js.
+    this.pendingEdits = new PendingEdits();
+    // Requested early so the server answers while the view builds.
+    this._initialRootData = this._fetchRootData();
+    this._initialRootData.catch(() => {}); // initialize() reports a failure
+  }
+
+  _fetchRootData() {
+    const font = this.font;
+    return Promise.all([
+      font.getGlyphMap(),
+      font.getAxes(),
+      font.getSources(),
+      font.getUnitsPerEm(),
+      font.getCustomData(),
+      font.getMetaInfo(),
+      getClassSchema(),
+      font.getBackEndInfo(),
+      font.isReadOnly(),
+    ]);
   }
 
   async initialize(initListener = true) {
     this._instanceRequestQueue = new InstanceRequestQueue(this);
     this._backgroundImageCache = new LRUCache(BACKGROUND_IMAGE_CACHE_SIZE);
-    const glyphMap = await this.font.getGlyphMap();
+    const rootData = this._initialRootData ?? this._fetchRootData();
+    delete this._initialRootData;
+    const [
+      glyphMap,
+      axes,
+      sources,
+      unitsPerEm,
+      customData,
+      metaInfo,
+      classSchema,
+      backendInfo,
+      readOnly,
+    ] = await rootData;
     this.characterMap = makeCharacterMapFromGlyphMap(glyphMap, false);
     this._rootObject = {};
     this._rootObject.glyphMap = getGlyphMapProxy(glyphMap, this.characterMap);
-    this._rootObject.axes = ensureDenseAxes(await this.font.getAxes());
-    this._rootObject.sources = ensureDenseSources(await this.font.getSources());
-    this._rootObject.unitsPerEm = await this.font.getUnitsPerEm();
-    this._rootObject.customData = await this.font.getCustomData();
-    this._rootObject.metaInfo = await this.font.getMetaInfo();
-    this._rootClassDef = (await getClassSchema())["Font"];
-    this.backendInfo = await this.font.getBackEndInfo();
-    this.readOnly = await this.font.isReadOnly();
+    this._rootObject.axes = ensureDenseAxes(axes);
+    this._rootObject.sources = ensureDenseSources(sources);
+    this._rootObject.unitsPerEm = unitsPerEm;
+    this._rootObject.customData = customData;
+    this._rootObject.metaInfo = metaInfo;
+    this._rootClassDef = classSchema["Font"];
+    this.backendInfo = backendInfo;
+    this.readOnly = readOnly;
 
     if (initListener) {
       this.addChangeListener(
@@ -169,7 +202,11 @@ export class FontController {
       if (!methodName) {
         throw Error(`unknown data key: ${key}`);
       }
-      this._rootObject[key] = await this.font[methodName]();
+      this._dataRequests ??= {};
+      this._dataRequests[key] ??= this.font[methodName]().finally(() => {
+        delete this._dataRequests[key];
+      });
+      this._rootObject[key] = await this._dataRequests[key];
     }
     return this._rootObject[key];
   }
@@ -357,10 +394,12 @@ export class FontController {
       Promise.resolve(imageDataURL)
     );
 
-    await this.font.putBackgroundImage(imageIdentifier, {
-      type: imageType,
-      data,
-    });
+    await this.pendingEdits.track(
+      this.font.putBackgroundImage(imageIdentifier, {
+        type: imageType,
+        data,
+      })
+    );
   }
 
   getCachedGlyphNames() {
@@ -647,14 +686,15 @@ export class FontController {
         instanceCacheKey,
         instancePromise
       );
-      if (deletedItem !== undefined) {
-        const chacheGlyphName = (await deletedItem.value)?.name;
-        this._glyphInstancePromiseCacheKeys[chacheGlyphName]?.delete(instanceCacheKey);
-      }
       if (this._glyphInstancePromiseCacheKeys[glyphName] === undefined) {
         this._glyphInstancePromiseCacheKeys[glyphName] = new Set();
       }
       this._glyphInstancePromiseCacheKeys[glyphName].add(instanceCacheKey);
+      if (deletedItem !== undefined) {
+        // The evicted entry's own key leaves its glyph's index, not the new one
+        const cacheGlyphName = (await deletedItem.value.catch(() => null))?.name;
+        this._glyphInstancePromiseCacheKeys[cacheGlyphName]?.delete(deletedItem.key);
+      }
     }
     return await instancePromise;
   }
@@ -765,11 +805,8 @@ export class FontController {
       console.log("can't edit font in read-only mode");
       return;
     }
-    const result = await this.font.editFinal(
-      finalChange,
-      rollbackChange,
-      editLabel,
-      broadcast
+    const result = await this.pendingEdits.track(
+      this.font.editFinal(finalChange, rollbackChange, editLabel, broadcast)
     );
     this.notifyChangeListeners(finalChange, false);
     return result;
@@ -917,6 +954,7 @@ export class FontController {
     delete this._fontAxesSourceSpace;
 
     this._glyphInstancePromiseCache.clear();
+    this._glyphInstancePromiseCacheKeys = {};
 
     for (const varGlyphPromise of this._glyphsPromiseCache.values()) {
       const varGlyph = await varGlyphPromise;
@@ -1266,6 +1304,8 @@ class GlyphEditContext {
   }
 
   async setup() {
+    // Never fake a pointer-up on close; editFinal/editCancel always end the gesture.
+    this.fontController.pendingEdits.beginGesture();
     await this.fontController.notifyEditListeners("editBegin", this.senderID);
   }
 
@@ -1284,28 +1324,38 @@ class GlyphEditContext {
   }
 
   async editFinal(change, rollback, undoInfo, broadcast = false) {
-    if (broadcast) {
-      await this.fontController.glyphChanged(this.glyphName, {
-        senderID: this.senderID,
-      });
+    try {
+      if (broadcast) {
+        await this.fontController.glyphChanged(this.glyphName, {
+          senderID: this.senderID,
+        });
+      }
+      change = consolidateChanges(change, this.baseChangePath);
+      rollback = consolidateChanges(rollback, this.baseChangePath);
+      const error = await this.fontController.editFinal(
+        change,
+        rollback,
+        undoInfo.label,
+        broadcast
+      );
+      // TODO: handle error, rollback
+      await this.fontController.notifyEditListeners("editFinal", this.senderID);
+      await this.fontController.notifyEditListeners("editEnd", this.senderID);
+      this.fontController.pushUndoRecord(change, rollback, undoInfo);
+    } finally {
+      this.fontController.pendingEdits.endGesture();
     }
-    change = consolidateChanges(change, this.baseChangePath);
-    rollback = consolidateChanges(rollback, this.baseChangePath);
-    const error = await this.fontController.editFinal(
-      change,
-      rollback,
-      undoInfo.label,
-      broadcast
-    );
-    // TODO: handle error, rollback
-    await this.fontController.notifyEditListeners("editFinal", this.senderID);
-    await this.fontController.notifyEditListeners("editEnd", this.senderID);
-    this.fontController.pushUndoRecord(change, rollback, undoInfo);
   }
 
   async editCancel() {
-    await this.fontController.glyphChanged(this.glyphName, { senderID: this.senderID });
-    await this.fontController.notifyEditListeners("editEnd", this.senderID);
+    try {
+      await this.fontController.glyphChanged(this.glyphName, {
+        senderID: this.senderID,
+      });
+      await this.fontController.notifyEditListeners("editEnd", this.senderID);
+    } finally {
+      this.fontController.pendingEdits.endGesture();
+    }
   }
 }
 

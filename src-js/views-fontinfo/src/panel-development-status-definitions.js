@@ -4,7 +4,8 @@ import { addStyleSheet } from "@fontra/core/html-utils.js";
 import { translate } from "@fontra/core/localization.js";
 import { enumerate, hexToRgba, range, rgbaToHex } from "@fontra/core/utils.ts";
 import { message } from "@fontra/web-components/modal-dialog.js";
-import { showDialogCannotEditReadOnly, BaseInfoPanel } from "./panel-base.js";
+import { makeCheckmark } from "@fontra/web-components/ui-checkmark.js";
+import { BaseInfoPanel, showDialogCannotEditReadOnly } from "./panel-base.js";
 
 const defaultStatusFieldDefinitions = {
   "fontra.sourceStatusFieldDefinitions": [
@@ -264,7 +265,7 @@ class StatusDefinitionBox extends HTMLElement {
     }
   }
 
-  changeStatusDefIsDefault(event) {
+  changeStatusDefIsDefault(checked) {
     if (this.fontController.readOnly) {
       showDialogCannotEditReadOnly();
       this._updateContents();
@@ -281,7 +282,7 @@ class StatusDefinitionBox extends HTMLElement {
     for (const [index, oldStatusDef] of enumerate(statusDefinitions)) {
       const newStatusDef = { ...oldStatusDef };
       delete newStatusDef["isDefault"];
-      if (index === this.statusIndex && event.target.checked) {
+      if (index === this.statusIndex && checked) {
         newStatusDef["isDefault"] = true;
       }
       newStatusDefinitions.push(newStatusDef);
@@ -351,19 +352,20 @@ class StatusDefinitionBox extends HTMLElement {
 
     this.append(
       html.input({
-        type: "color",
-        class:
+        "type": "color",
+        "class":
           "fontra-ui-font-info-status-definitions-panel-status-def-box-color-input",
-        value: rgbaToHex(statusDef.color.slice(0, 3).concat([1])),
-        onchange: (event) => {
+        "value": rgbaToHex(statusDef.color.slice(0, 3).concat([1])),
+        "onchange": (event) => {
           const updatedStatusDef = {
             ...statusDef,
             color: hexToRgba(event.target.value),
           };
           this.replaceStatusDef(updatedStatusDef);
         },
-        disabled: this.fontController.readOnly,
-        title: translate("development-status-definitions.tooltip.color"),
+        "disabled": this.fontController.readOnly,
+        "data-tooltip": translate("development-status-definitions.tooltip.color"),
+        "data-tooltipposition": "top",
       })
     );
 
@@ -381,26 +383,20 @@ class StatusDefinitionBox extends HTMLElement {
       })
     );
 
-    const checkBoxIdentifier = `statusDefIsDefault${this.statusIndex}`;
     this.append(
       html.div(
         {
-          style: "margin: auto;",
-          title: translate("development-status-definitions.tooltip.is-default"),
+          "style": "margin: auto;",
+          "data-tooltip": translate(
+            "development-status-definitions.tooltip.is-default"
+          ),
+          "data-tooltipposition": "top",
         },
         [
-          html.input({
-            type: "checkbox",
-            checked: statusDef.isDefault,
-            id: checkBoxIdentifier,
-            onchange: (event) => this.changeStatusDefIsDefault(event),
-          }),
-          html.label(
-            {
-              for: checkBoxIdentifier,
-              style: "margin: auto;",
-            },
-            [translate("development-status-definitions.label.is-default")]
+          makeCheckmark(
+            statusDef.isDefault,
+            translate("development-status-definitions.label.is-default"),
+            (checked) => this.changeStatusDefIsDefault(checked)
           ),
         ]
       )
@@ -408,10 +404,11 @@ class StatusDefinitionBox extends HTMLElement {
 
     this.append(
       html.createDomElement("icon-button", {
-        class: "fontra-ui-font-info-status-definitions-panel-status-def-box-delete",
-        src: "/tabler-icons/trash.svg",
-        onclick: (event) => this.deleteStatusDef(this.statusIndex),
-        title: translate("development-status-definitions.tooltip.delete"),
+        "class": "fontra-ui-font-info-status-definitions-panel-status-def-box-delete",
+        "src": "delete",
+        "onclick": (event) => this.deleteStatusDef(this.statusIndex),
+        "data-tooltip": translate("development-status-definitions.tooltip.delete"),
+        "data-tooltipposition": "left",
       })
     );
   }

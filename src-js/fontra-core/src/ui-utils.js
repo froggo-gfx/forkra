@@ -1,4 +1,5 @@
 import { PopupMenu } from "@fontra/web-components/popup-menu.js";
+import { makeCheckmark } from "@fontra/web-components/ui-checkmark.js";
 import { DefaultFormatter } from "./formatters.js";
 import * as html from "./html-utils.js";
 import { uniqueID, zip } from "./utils.ts";
@@ -115,45 +116,30 @@ function didReorder(a, b) {
   return false;
 }
 
+export function checkmark(checked, label, onchange, options) {
+  return makeCheckmark(checked, label, onchange, options);
+}
+
 export function labeledCheckbox(label, controller, key, options) {
-  const checkboxID = options?.id || `checkbox-${uniqueID()}-${key}`;
-  const inputElement = html.input({ type: "checkbox", id: checkboxID });
-  inputElement.checked = controller.model[key];
-  if (options?.disabled) {
-    inputElement.disabled = true;
+  const row = checkmark(
+    controller.model[key],
+    label,
+    (checked) => {
+      controller.model[key] = checked;
+    },
+    { disabled: options?.disabled }
+  );
+  const inputElement = row;
+  inputElement.id = options?.id || `checkbox-${uniqueID()}-${key}`;
+  if (options?.labelClass) {
+    row.classList.add(...options.labelClass.split(" ").filter(Boolean));
   }
 
   const inputWrapper = html.div();
   if (options?.class) {
     inputWrapper.className = options.class;
   }
-
-  if (label) {
-    const labelElement = html.label({ for: checkboxID }, [label]);
-    if (options?.labelClass) {
-      labelElement.className = options.labelClass;
-    }
-
-    const labeledCheckBoxElement = html.div(
-      {
-        style: `
-          display: grid;
-          grid-template-columns: auto auto;
-          justify-content: left;
-          gap: 0.1em;
-          align-items: center;
-        `,
-      },
-      [inputElement, labelElement]
-    );
-    inputWrapper.appendChild(labeledCheckBoxElement);
-  } else {
-    inputWrapper.appendChild(inputElement);
-  }
-
-  inputElement.onchange = () => {
-    controller.model[key] = inputElement.checked;
-  };
+  inputWrapper.appendChild(row);
 
   controller.addKeyListener(key, (event) => {
     inputElement.checked = event.newValue;
@@ -326,6 +312,28 @@ export function pickFile(fileTypes) {
   inputElement.click();
 
   return resultPromise;
+}
+
+const FROZEN_CONTAINER_CLASS = "fontra-frozen-container";
+
+html.addStyleSheet(`
+.${FROZEN_CONTAINER_CLASS} {
+  opacity: 0.5;
+}
+`);
+
+export function setContainerFrozen(container, frozen) {
+  if (!container) {
+    return;
+  }
+  container.classList.toggle(FROZEN_CONTAINER_CLASS, !!frozen);
+  const controls = container.querySelectorAll(
+    "input, select, textarea, button, range-slider, icon-button, labeled-toggle, input-field-large"
+  );
+  for (const control of controls) {
+    control.disabled = !!frozen;
+    control.requestUpdate?.();
+  }
 }
 
 class DraggableFiddler {

@@ -1,13 +1,4 @@
 :root {
-  --editor-tool-button-hover-background-color-light: #eee;
-  --editor-tool-button-hover-background-color-dark: #333;
-
-  --editor-tool-button-active-background-color-light: #ccc;
-  --editor-tool-button-active-background-color-dark: #555;
-
-  --editor-tool-button-selected-background-color-light: #666;
-  --editor-tool-button-selected-background-color-dark: #ccc;
-
   --editor-mini-console-background-color-light: #ddd;
   --editor-mini-console-background-color-dark: #444;
 
@@ -16,15 +7,6 @@
 }
 
 :root {
-  --editor-tool-button-hover-background-color: var(
-    --editor-tool-button-hover-background-color-light
-  );
-  --editor-tool-button-active-background-color: var(
-    --editor-tool-button-active-background-color-light
-  );
-  --editor-tool-button-selected-background-color: var(
-    --editor-tool-button-selected-background-color-light
-  );
   --editor-mini-console-background-color: var(
     --editor-mini-console-background-color-light
   );
@@ -34,15 +16,6 @@
 }
 
 :root.dark-theme {
-  --editor-tool-button-hover-background-color: var(
-    --editor-tool-button-hover-background-color-dark
-  );
-  --editor-tool-button-active-background-color: var(
-    --editor-tool-button-active-background-color-dark
-  );
-  --editor-tool-button-selected-background-color: var(
-    --editor-tool-button-selected-background-color-dark
-  );
   --editor-mini-console-background-color: var(
     --editor-mini-console-background-color-dark
   );
@@ -53,15 +26,6 @@
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --editor-tool-button-hover-background-color: var(
-      --editor-tool-button-hover-background-color-dark
-    );
-    --editor-tool-button-active-background-color: var(
-      --editor-tool-button-active-background-color-dark
-    );
-    --editor-tool-button-selected-background-color: var(
-      --editor-tool-button-selected-background-color-dark
-    );
     --editor-mini-console-background-color: var(
       --editor-mini-console-background-color-dark
     );
@@ -71,15 +35,6 @@
   }
 
   :root.light-theme {
-    --editor-tool-button-hover-background-color: var(
-      --editor-tool-button-hover-background-color-light
-    );
-    --editor-tool-button-active-background-color: var(
-      --editor-tool-button-active-background-color-light
-    );
-    --editor-tool-button-selected-background-color: var(
-      --editor-tool-button-selected-background-color-light
-    );
     --editor-mini-console-background-color: var(
       --editor-mini-console-background-color-light
     );
@@ -99,21 +54,42 @@ body {
 .editor-container {
   display: grid;
   position: relative;
-  grid-template-columns: auto 1fr auto;
+  grid-template-columns: auto auto 1fr auto auto;
   grid-template-rows: auto 1fr;
   height: 100%;
   width: 100%;
 }
 
 .top-bar-container {
-  grid-column: 1 / 4;
+  grid-column: 1 / 6;
   grid-row: 1;
 }
 
+.tab-pane,
 .sidebar-container,
 .main-container {
   grid-row-start: 2;
   grid-row-end: 3;
+}
+
+.tab-pane {
+  background-color: var(--surface-base-basic-1);
+}
+
+.tab-pane.left {
+  grid-column: 1;
+}
+
+.sidebar-container.left {
+  grid-column: 2;
+}
+
+.sidebar-container.right {
+  grid-column: 4;
+}
+
+.tab-pane.right {
+  grid-column: 5;
 }
 
 .sidebar-container {
@@ -122,10 +98,14 @@ body {
   height: 100%;
   width: 0;
   position: relative;
+  user-select: none;
+}
+
+.sidebar-container :is(input, textarea, [contenteditable], .cm-editor) {
+  user-select: text;
 }
 
 :root {
-  --sidebar-tab-width: 3em;
   --sidebar-content-width-left: 20em;
   --sidebar-content-width-right: 22em;
   --resize-cursor: col-resize;
@@ -151,7 +131,8 @@ body {
 
 .main-container {
   position: relative;
-  grid-column: 2;
+  grid-column: 3;
+  background-color: var(--surface-base-basic-1);
 }
 
 .main-content {
@@ -163,109 +144,8 @@ body {
 .main-overlay-container {
   position: absolute;
   display: grid;
-  grid-template-columns: 3.5em 1fr 3.5em;
-  top: 0;
-  left: 0;
-  width: 100%;
-  height: 100%;
+  inset: 8px var(--hairline);
   pointer-events: none;
-}
-
-.tab-overlay-container {
-  display: grid;
-  gap: 1em;
-  padding-top: 1em;
-  align-content: start;
-}
-
-.tab-overlay-container.left {
-  justify-content: start;
-  justify-items: start;
-}
-
-.tab-overlay-container.right {
-  justify-content: end;
-  justify-items: end;
-}
-
-.sidebar-shadow-box {
-  z-index: 10;
-  position: absolute;
-  display: none;
-
-  box-shadow: 0px 0px 8px #0006;
-  top: 0;
-  width: 50px; /* arbitrary > blur radius */
-  height: 100%;
-}
-
-.sidebar-shadow-box.visible {
-  display: inherit;
-}
-
-.tab-overlay-container.left > .sidebar-shadow-box {
-  left: -50px;
-}
-
-.tab-overlay-container.right > .sidebar-shadow-box {
-  right: -50px;
-}
-
-.sidebar-tab {
-  display: flex;
-  align-items: center;
-  z-index: 1; /* below the shadow box but above the tools*/
-  width: var(--sidebar-tab-width);
-  height: 2.8em;
-  background-color: var(--ui-element-background-color);
-  box-shadow: 0px 3px 8px #0006;
-  cursor: pointer;
-  pointer-events: auto;
-  user-select: none;
-  animation-duration: 120ms;
-  animation-direction: alternate;
-  animation-timing-function: ease-out;
-  animation-iteration-count: 2;
-}
-
-.sidebar-tab.selected {
-  z-index: 20; /* elevate it above the shadow box */
-}
-
-@keyframes tab-slide-out-animation {
-  100% {
-    width: calc(var(--sidebar-tab-width) + 0.2em);
-  }
-}
-
-@keyframes tab-slide-in-animation {
-  100% {
-    width: calc(var(--sidebar-tab-width) - 0.2em);
-  }
-}
-
-.sidebar-tab:hover {
-  animation-name: tab-slide-out-animation;
-}
-
-.sidebar-tab.selected:hover {
-  animation-name: tab-slide-in-animation;
-}
-
-.tab-overlay-container.left > .sidebar-tab {
-  border-radius: 0 0.8em 0.8em 0;
-  padding-right: 0.25em;
-  justify-content: flex-end;
-}
-
-.tab-overlay-container.right > .sidebar-tab {
-  border-radius: 0.8em 0 0 0.8em;
-  padding-left: 0.25em;
-  justify-content: flex-start;
-}
-
-.tab-overlay-container.right > .sidebar-tab .icon-tabler {
-  stroke-width: 1.5px;
 }
 
 .sidebar-content {
@@ -304,23 +184,17 @@ body {
 
 .sidebar-resize-gutter {
   height: 100%;
-  width: 4px;
+  width: 7px;
   cursor: var(--resize-cursor);
   position: absolute;
 }
 
 .sidebar-container.left .sidebar-resize-gutter {
-  right: -2px;
+  right: -5px;
 }
 
 .sidebar-container.right .sidebar-resize-gutter {
-  left: -2px;
-}
-
-.sidebar-tab > inline-svg {
-  display: block;
-  width: 2.2em;
-  height: 2.2em;
+  left: -5px;
 }
 
 .glyphs-navigation {
@@ -336,6 +210,180 @@ body {
   overflow: hidden;
 }
 
+#canvas-split {
+  position: absolute;
+  inset: 8px 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+#canvas-split.split {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  /* Lets the divider's ears reach the card border. */
+  overflow: clip;
+  overflow-clip-margin: var(--hairline);
+}
+
+.canvas-slot {
+  position: relative;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.canvas-split-divider,
+.canvas-slot:last-child {
+  display: none;
+}
+
+#canvas-split.split .canvas-split-divider,
+#canvas-split.split .canvas-slot:last-child {
+  display: block;
+}
+
+/* The ears meet the rules on a round; canvas-split.js sets where the top ears start. */
+.canvas-split-divider {
+  --ear-top-left-y: 0px;
+  --ear-top-right-y: 0px;
+  --ear-top-left: 10;
+  --ear-top-right: 10;
+  --rule-left-y: 0px;
+  --rule-right-y: 0px;
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  z-index: 1;
+  width: 6px;
+  cursor: col-resize;
+  background:
+    linear-gradient(var(--line-base-basic-1), var(--line-base-basic-1)) left bottom /
+      var(--hairline) calc(100% - var(--rule-left-y)) no-repeat,
+    linear-gradient(var(--line-base-basic-1), var(--line-base-basic-1)) right bottom /
+      var(--hairline) calc(100% - var(--rule-right-y)) no-repeat,
+    var(--surface-base-basic-1);
+  touch-action: none;
+}
+
+.canvas-split-divider.over-bar {
+  z-index: 3;
+  clip-path: inset(var(--clip-top) -20px calc(-1 * var(--hairline)) -20px);
+}
+
+.canvas-split-divider::after {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: calc(-1 * var(--hairline)) 0;
+  background: inherit;
+}
+
+.canvas-split-divider::before {
+  content: "";
+  position: absolute;
+  inset: 0 -2px;
+}
+
+.canvas-split-ear {
+  --r: 10;
+  position: absolute;
+  width: calc(var(--r) * 1px + min(var(--hairline), var(--r) * 1px));
+  height: calc(var(--r) * 1px + min(var(--hairline), var(--r) * 1px));
+  pointer-events: none;
+  --ear-fill:
+    transparent calc(var(--r) * 1px - var(--hairline) / 2),
+    var(--line-base-basic-1) calc(var(--r) * 1px - var(--hairline) / 2),
+    var(--line-base-basic-1) calc(var(--r) * 1px + var(--hairline) / 2),
+    var(--surface-base-basic-1) calc(var(--r) * 1px + var(--hairline) / 2);
+}
+
+.canvas-split-ear.top-left {
+  --r: var(--ear-top-left);
+  top: var(--ear-top-left-y);
+  right: calc(100% - var(--hairline));
+  background: radial-gradient(
+    circle calc(var(--r) * 1px + var(--hairline) / 2) at 0
+      calc(var(--r) * 1px + var(--hairline) / 2),
+    var(--ear-fill)
+  );
+}
+
+.canvas-split-ear.top-right {
+  --r: var(--ear-top-right);
+  top: var(--ear-top-right-y);
+  left: calc(100% - var(--hairline));
+  background: radial-gradient(
+    circle calc(var(--r) * 1px + var(--hairline) / 2) at 100%
+      calc(var(--r) * 1px + var(--hairline) / 2),
+    var(--ear-fill)
+  );
+}
+
+/* On the clipped lower rule. */
+.canvas-split-ear.bottom-left {
+  bottom: calc(-1 * var(--hairline));
+  right: calc(100% - var(--hairline));
+  background: radial-gradient(
+    circle calc(var(--r) * 1px + var(--hairline) / 2) at 0 0,
+    var(--ear-fill)
+  );
+}
+
+.canvas-split-ear.bottom-right {
+  bottom: calc(-1 * var(--hairline));
+  left: calc(100% - var(--hairline));
+  background: radial-gradient(
+    circle calc(var(--r) * 1px + var(--hairline) / 2) at 100% 0,
+    var(--ear-fill)
+  );
+}
+
+.canvas-pane {
+  position: absolute;
+  inset: 0;
+}
+
+/* Covers its slot; the canvas below keeps its size and view. */
+.canvas-slot.shows-overview > .canvas-pane {
+  visibility: hidden;
+}
+
+.canvas-pane-overview {
+  position: absolute;
+  inset: 0;
+  display: none;
+  flex-direction: column;
+  background-color: var(--surface-base-basic-0);
+}
+
+.canvas-slot.shows-overview > .canvas-pane-overview {
+  display: flex;
+}
+
+.canvas-pane-overview-search {
+  flex: none;
+  padding: 3.5em 1em 0.5em 1em;
+}
+
+.canvas-slot:first-child .canvas-pane-overview-search {
+  padding-left: 3.5em;
+}
+
+#canvas-split.split .canvas-slot:last-child .canvas-pane-overview-search {
+  padding-right: 3.5em;
+}
+
+.canvas-pane-overview-cells {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 0;
+}
+
+.canvas-pane-overview-cells > glyph-cell-view {
+  display: block;
+  min-height: 100%;
+}
+
+.canvas-split-passive,
 #edit-canvas {
   position: absolute; /* but relative to canvas-container */
   padding: 0;
@@ -354,129 +402,17 @@ body {
   display: none;
 }
 
+/* Window-centred, so sidebars do not move it. */
 .tools-overlay {
-  display: flex;
-  flex-direction: row;
-  gap: 1em;
-  padding: 1em;
-  position: absolute;
-}
-
-.tools-item {
-  display: flex;
-  background-color: var(--ui-element-background-color);
-  border-radius: 0.65em;
-  box-shadow: 1px 1px 5px #0006;
-  cursor: pointer;
-  height: min-content;
-  pointer-events: auto;
-}
-
-.tool-button,
-.subtool-button {
-  justify-content: center;
-  align-items: center;
-  user-select: none;
-  background-color: var(--ui-element-background-color);
-  fill: var(--foreground-color);
-  width: 2.2rem;
-  height: 1.9rem;
-  padding: 0.1rem;
-  transition: 0.15s;
-  display: inline-grid;
-  box-sizing: content-box; /* FIXME: use border-box */
-}
-
-.tool-button:first-child,
-.subtool-button:first-child {
-  border-radius: 0.65em 0 0 0.65em;
-}
-
-.tool-button:first-child:has(
-    .subtool-button:nth-child(2)[style*="visibility: visible;"]
-  ) {
-  border-radius: 0.65em 0 0 0;
-}
-
-.tool-button:last-child,
-.subtool-button:last-child {
-  border-radius: 0 0.65em 0.65em 0;
-}
-
-.subtool-button {
-  margin-top: -0.1rem;
-  fill: unset;
-  background-color: unset;
-}
-
-.multi-tool::after {
-  position: absolute;
-  content: "";
-  border-top: 5px solid transparent;
-  border-right: 5px solid var(--foreground-color);
-  margin-right: -5px;
-  margin-left: 1.8rem;
-  margin-top: calc(1.9rem - 6px);
-  pointer-events: none;
-}
-
-.subtool-button:last-child {
-  border-radius: 0 0 0.65em 0.65em;
-}
-
-.subtool-button:not(:first-child) {
-  visibility: hidden;
-  transition-duration: 100ms;
-  background-color: var(--ui-element-background-color);
-  fill: var(--foreground-color);
-  box-shadow: 1px 3px 3px #0006;
-}
-
-.tool-icon {
-  width: 1.75rem;
-  height: 1.75rem;
-  position: relative;
-}
-
-.tool-icon:hover {
-  position: relative;
-  transform: scale(1.1, 1.1);
-}
-
-.tool-icon--hidden {
-  display: none;
+  position: fixed;
+  z-index: 2;
+  top: calc(var(--top-bar-height) + 8px);
+  left: 50%;
+  transform: translateX(-50%);
 }
 
 .icon-tabler {
   stroke-width: 1.7px;
-}
-
-.subtool-button:hover,
-.tool-button:hover {
-  background-color: var(--editor-tool-button-hover-background-color);
-}
-
-.subtool-button:active,
-.tool-button:active {
-  background-color: var(--editor-tool-button-active-background-color);
-}
-
-.selected .subtool-button:first-child,
-.tool-button.selected {
-  background-color: var(--editor-tool-button-selected-background-color);
-  fill: var(--background-color);
-}
-
-.tool-button.selected .icon-tabler {
-  stroke: var(--background-color);
-}
-
-.multi-tool.selected::after {
-  border-right: 5px solid var(--background-color);
-}
-
-.subtool-button:not(:first-child) .icon-tabler {
-  stroke: var(--foreground-color);
 }
 
 #mini-console {
@@ -594,4 +530,188 @@ kerning-handle.positive {
 
 kerning-handle.negative {
   --kern-bg-color: var(--negative-metrics-handle-color);
+}
+
+/* A readout: clicks pass through. */
+#point-info {
+  padding: 0;
+  right: calc(8px - var(--hairline));
+  bottom: 8px;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 200ms ease;
+}
+
+#point-info.shown {
+  opacity: 1;
+}
+
+.point-info-card.outgoing {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+}
+
+.point-info-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  box-sizing: border-box;
+  width: 160px;
+  padding: 6px 8px 8px;
+  color: var(--text-base-basic-3);
+  background-color: var(--surface-base-basic-0);
+  border: 1px solid var(--line-base-basic-0);
+  border-radius: 6px;
+  filter: drop-shadow(0 1px 1.5px var(--shadow-base-1));
+}
+
+#component-axes {
+  padding: 0;
+  left: 8px;
+  bottom: 8px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 200ms ease;
+}
+
+#component-axes.shown {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.component-axes-card {
+  gap: 8px;
+  width: 200px;
+  padding: 8px;
+}
+
+.point-info-card.disabled {
+  color: var(--text-base-basic-5);
+}
+
+.point-info-title {
+  font: 500 ultra-expanded 7px / 10px var(--ui-font-heading);
+  color: var(--text-base-basic-4);
+  text-transform: uppercase;
+}
+
+.point-info-group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.point-info-coordinates,
+.point-info-parameter {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 4px;
+  font: var(--ui-text-label-xs);
+  letter-spacing: -0.27px;
+}
+
+.point-info-parameter {
+  gap: 2px;
+}
+
+.point-info-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1px 4px;
+  font: 320 condensed 7px / 10px var(--ui-font-mono);
+  letter-spacing: -0.07px;
+  color: var(--text-base-basic-4);
+}
+
+.point-info-card.disabled .point-info-title,
+.point-info-card.disabled .point-info-tags {
+  color: var(--text-base-basic-5);
+}
+
+#pointer-modes {
+  position: absolute;
+  bottom: 8px;
+  left: 50%;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  box-sizing: border-box;
+  height: 24px;
+  padding-right: 3px;
+  background-color: var(--surface-base-basic-2);
+  border-top: 1px solid var(--line-base-basic-2);
+  border-radius: 6px;
+  transform: translateX(-50%);
+  pointer-events: auto;
+  user-select: none;
+  -webkit-user-select: none;
+
+  --segmented-control-height: 24px;
+  --segmented-control-tray-padding: 3px 0;
+  --segmented-control-button-height: 18px;
+  /* Keeps the chip 26 by 18. */
+  --segmented-control-button-padding: 0 5px;
+  --segmented-control-icon-size: 16px;
+}
+
+/* The control's own colours are overridden here; the panel is the tray. */
+#pointer-modes segmented-control {
+  --segmented-control-tray-color: transparent;
+  --segmented-control-border-color: transparent;
+  --segmented-control-tray-hover-color: transparent;
+  --segmented-control-tray-hover-border-color: transparent;
+  --segmented-control-off-text-color: var(--text-base-basic-4);
+}
+
+/* Hover on the tray, so the grip triggers it too. shortcut: light theme tokens only; add dark values with a dark theme. */
+#pointer-modes:hover {
+  background-color: var(--surface-color-lime-basic-3);
+  border-top-color: var(--line-color-lime-basic-3);
+  box-shadow:
+    inset 1px 0 0 var(--line-color-lime-basic-3),
+    inset -1px 0 0 var(--line-color-lime-basic-3);
+}
+
+#pointer-modes:hover segmented-control {
+  --segmented-control-off-text-color: var(--text-color-lime-basic-3);
+  --segmented-control-on-shadow-color: var(--shadow-color-lime-2);
+  --segmented-control-on-text-color: var(--text-base-basic-2);
+}
+
+#pointer-modes:hover .pointer-modes-grip {
+  color: var(--text-color-lime-basic-3);
+}
+
+#pointer-modes[hidden] {
+  display: none;
+}
+
+#pointer-modes.placed {
+  bottom: auto;
+  transform: none;
+}
+
+.pointer-modes-grip {
+  display: block;
+  flex: none;
+  box-sizing: content-box;
+  width: 5.11px;
+  height: 11.24px;
+  padding: 5.87px 2.1px 5.87px 2.5px;
+  color: var(--text-base-basic-4);
+  cursor: grab;
+  touch-action: none;
+}
+
+/* Inline would sit on the baseline, below the chips' centre. */
+.pointer-modes-grip svg {
+  display: block;
+  overflow: visible;
+  width: 100%;
+  height: 100%;
+}
+
+.pointer-modes-grip:active {
+  cursor: grabbing;
 }

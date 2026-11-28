@@ -15,6 +15,17 @@ export class VisualizationLayers {
     this.requestUpdate = () => {
       delete this.layers;
     };
+    // Browser zoom changes the device pixel ratio and line widths.
+    const watchRatio = () =>
+      matchMedia(`(resolution: ${window.devicePixelRatio || 1}dppx)`).addEventListener(
+        "change",
+        () => {
+          this.requestUpdate();
+          watchRatio();
+        },
+        { once: true }
+      );
+    watchRatio();
   }
 
   get darkTheme() {
@@ -60,10 +71,14 @@ export class VisualizationLayers {
         continue;
       }
       const parameters = {
-        ...mulScalar(layerDef.screenParameters || {}, this.scaleFactor),
+        ...devicePixelWidths(
+          mulScalar(layerDef.screenParameters || {}, this.scaleFactor)
+        ),
         ...(layerDef.glyphParameters || {}),
-        ...(layerDef.colors || {}),
-        ...(this.darkTheme && layerDef.colorsDarkMode ? layerDef.colorsDarkMode : {}),
+        ...resolveCSSColors(layerDef.colors),
+        ...(this.darkTheme && layerDef.colorsDarkMode
+          ? resolveCSSColors(layerDef.colorsDarkMode)
+          : {}),
       };
       const layer = {
         selectionFunc: layerDef.selectionFunc,
@@ -141,4 +156,40 @@ function hoveredGlyphs(model) {
 function selectedGlyphs(model) {
   const glyph = model.getSelectedPositionedGlyph();
   return glyph ? [glyph] : [];
+}
+
+// "var(--name)" colours are resolved from the page stylesheet at build time (the canvas cannot read CSS); core.css defines them.
+function resolveCSSColors(colors) {
+  if (!colors) {
+    return {};
+  }
+  let style;
+  const resolve = (value) => {
+    if (Array.isArray(value)) {
+      return value.map(resolve);
+    }
+    const match = typeof value === "string" && value.match(/^var\((--[\w-]+)\)$/);
+    if (!match) {
+      return value;
+    }
+    style ??= getComputedStyle(document.documentElement);
+    return style.getPropertyValue(match[1]).trim();
+  };
+  const result = {};
+  for (const [key, value] of Object.entries(colors)) {
+    result[key] = resolve(value);
+  }
+  return result;
+}
+
+// Widths ending in "Width" are device pixels: one screen pixel at any browser zoom.
+function devicePixelWidths(parameters) {
+  const ratio = window.devicePixelRatio || 1;
+  const result = { ...parameters };
+  for (const [key, value] of Object.entries(parameters)) {
+    if (/Width$/.test(key) && typeof value === "number") {
+      result[key] = value / ratio;
+    }
+  }
+  return result;
 }

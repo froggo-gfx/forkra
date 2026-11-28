@@ -1,0 +1,14 @@
+<!doctype html>
+<meta charset="utf-8" />
+<title>Coarse grid rendering regression</title>
+<pre id="result">Running…</pre>
+<!-- Serve the repository with `python -m http.server`, then open this file's URL. -->
+<script type="module">
+  import { testCoarseGridRendering } from "./test-coarse-grid-rendering.js";
+  try {
+    document.querySelector("#result").textContent = testCoarseGridRendering();
+  } catch (error) {
+    document.querySelector("#result").textContent = `${error.message}\n${error.stack}`;
+    throw error;
+  }
+</script>

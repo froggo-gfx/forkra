@@ -27,7 +27,12 @@ import {
 } from "./edit-behavior-support.js";
 
 export class EditBehaviorFactory {
-  constructor(instance, selection, enableScalingEdit = false) {
+  constructor(
+    instance,
+    selection,
+    enableScalingEdit = false,
+    { targetEntries = [] } = {}
+  ) {
     const {
       point: pointSelection,
       component: componentSelection,
@@ -57,6 +62,7 @@ export class EditBehaviorFactory {
     this.componentTCenterIndices = componentTCenterSelection || [];
     this.behaviors = {};
     this.enableScalingEdit = enableScalingEdit;
+    this.targetEntries = targetEntries;
   }
 
   getBehavior(behaviorName) {
@@ -87,7 +93,8 @@ export class EditBehaviorFactory {
         this.componentOriginIndices,
         this.componentTCenterIndices,
         behaviorType,
-        doFullTransform
+        doFullTransform,
+        this.targetEntries
       );
       this.behaviors[behaviorName] = behavior;
     }
@@ -105,11 +112,24 @@ class EditBehavior {
     componentOriginIndices,
     componentTCenterIndices,
     behavior,
-    doFullTransform
+    doFullTransform,
+    targetEntries = []
   ) {
     this.doFullTransform = doFullTransform;
-    this.roundFunc = Math.round;
+    this.targetEntries = targetEntries;
+    this.roundFunc = (value, isArrowKey = false) => {
+      const coarseUnit = window.coarseGridSpacing || 1;
+      const event = window.event;
+      // Ctrl snaps only during a mouse drag; the tracker releases before the final frame.
+      const inDrag = window._fontraMouseTracker || event?.type === "mouseup";
+      if (inDrag && (event?.ctrlKey || event?.metaKey)) {
+        return Math.round(value / coarseUnit) * coarseUnit;
+      }
+      return Math.round(value);
+    };
     this.constrainDelta = behavior.constrainDelta || ((v) => v);
+    // Allowed travel for a dragged point; handle angles use constrainDelta.
+    this.constrainMoveDelta = behavior.constrainMoveDelta || this.constrainDelta;
     const [pointEditFuncs, participatingPointIndices] = makePointEditFuncs(
       contours,
       behavior
@@ -191,7 +211,7 @@ class EditBehavior {
       backgroundImageRollbackChanges.push(backgroundImageRollback);
     }
 
-    this.rollbackChange = makeRollbackChange(
+    this.baseRollbackChange = makeRollbackChange(
       contours,
       participatingPointIndices,
       componentRollbackChanges,
@@ -199,6 +219,16 @@ class EditBehavior {
       guidelineRollbackChanges,
       backgroundImageRollbackChanges
     );
+  }
+
+  get rollbackChange() {
+    const targetRollbackChanges = this.targetEntries
+      ?.map((entry) => entry.rollbackChange)
+      .filter((change) => change);
+    return consolidateChanges([
+      this.baseRollbackChange,
+      ...(targetRollbackChanges || []),
+    ]);
   }
 
   makeChangeForDelta(delta) {
@@ -215,10 +245,38 @@ class EditBehavior {
     // For the latter, we don't want the initial change (before the constraint)
     // to be constrained, but pin the handle angle based on the freely transformed
     // off-curve point.
-    return this._makeChangeForTransformFunc(
-      makePointTranslateFunction(this.constrainDelta(delta)),
+    const pathChange = this._makeChangeForTransformFunc(
+      makePointTranslateFunction(this.constrainMoveDelta(delta)),
       makePointTranslateFunction(delta)
     );
+    const entryChanges = (this.targetEntries || [])
+      .map((entry) => entry.makeChangeForDelta(delta))
+      .filter((change) => change);
+    return entryChanges.length
+      ? consolidateChanges([pathChange, ...entryChanges])
+      : pathChange;
+  }
+
+  // Rule positions for this delta before rounding; writes nothing.
+  pointPositionsForDelta(delta) {
+    const transform = {
+      constrained: makePointTranslateFunction(this.constrainMoveDelta(delta)),
+      free: makePointTranslateFunction(delta),
+      constrainDelta: this.constrainDelta,
+    };
+    const positions = new Map();
+    for (const editFunc of this.pointEditFuncs) {
+      const result = editFunc(transform);
+      if (result) {
+        positions.set(result[0], { x: result[1], y: result[2] });
+      }
+    }
+    for (const entry of this.targetEntries || []) {
+      for (const [key, position] of entry.pointPositionsForDelta?.(delta) || []) {
+        positions.set(key, position);
+      }
+    }
+    return positions;
   }
 
   makeChangeForTransformation(transformation) {
@@ -248,12 +306,18 @@ class EditBehavior {
       return backgroundImage;
     };
 
-    return this._makeChangeForTransformFunc(
+    const pathChange = this._makeChangeForTransformFunc(
       pointTransformFunction,
       null,
       componentTransformFunction,
       backgroundImageTransformFunction
     );
+    const entryChanges = (this.targetEntries || [])
+      .map((entry) => entry.makeChangeForTransformation(transformation))
+      .filter((change) => change);
+    return entryChanges.length
+      ? consolidateChanges([pathChange, ...entryChanges])
+      : pathChange;
   }
 
   _makeChangeForTransformFunc(
@@ -889,6 +953,12 @@ function* iterUntilNextOnCurvePoint(points, startIndex, isClosed) {
   }
 }
 
+export function constrainHorVer(vector) {
+  return Math.abs(vector.x) >= Math.abs(vector.y)
+    ? { ...vector, y: 0 }
+    : { ...vector, x: 0 };
+}
+
 export function constrainHorVerDiag(vector) {
   const constrainedVector = { ...vector };
   const ax = Math.abs(vector.x);
@@ -1105,13 +1175,51 @@ const actionFactories = {
     };
   },
 
-  Interpolate: (prevPrevPrev, prevPrev, prev, thePoint, next, nextNext) => {
-    const lenPrevNext = vector.distance(next, prev);
-    const lenPrev = vector.distance(thePoint, prev);
-    let t = lenPrevNext > 0.0001 ? lenPrev / lenPrevNext : 0;
+  Equalize: (prevPrevPrev, prevPrev, prev, thePoint, next, nextNext) => {
+    const handle = vector.subVectors(thePoint, prev);
+    const handleLength = Math.hypot(handle.x, handle.y);
     return (transform, prevPrevPrev, prevPrev, prev, thePoint, next, nextNext) => {
-      const prevNext = vector.subVectors(next, prev);
-      return vector.addVectors(prev, vector.mulVectorScalar(prevNext, t));
+      const delta = vector.subVectors(prev, prevPrev);
+      if (!delta.x && !delta.y) {
+        // An undefined angle makes atan2 return 0, so the point is left alone.
+        return thePoint;
+      }
+      const angle = Math.atan2(delta.y, delta.x);
+      const handlePoint = {
+        x: prev.x + handleLength * Math.cos(angle),
+        y: prev.y + handleLength * Math.sin(angle),
+      };
+      return handlePoint;
+    };
+  },
+
+  RotateNextEqualLength: (prevPrevPrev, prevPrev, prev, thePoint, next, nextNext) => {
+    const originDragged = prevPrev;
+    const originOpposite = thePoint;
+    const anchor = prev;
+
+    return (
+      transform,
+      /* unused */ prevPrevPrev,
+      newDragged,
+      /* unused */ newPrev,
+      /* unused */ newOpposite,
+      /* unused */ next,
+      /* unused */ nextNext
+    ) => {
+      const vec = { x: newDragged.x - anchor.x, y: newDragged.y - anchor.y };
+
+      if (vec.x === 0 && vec.y === 0) {
+        return originOpposite; // avoid division by zero
+      }
+
+      const len = Math.hypot(vec.x, vec.y);
+      const angle = Math.atan2(vec.y, vec.x);
+
+      return {
+        x: anchor.x - len * Math.cos(angle),
+        y: anchor.y - len * Math.sin(angle),
+      };
     };
   },
 
@@ -1218,6 +1326,14 @@ const constrainRules = defaultRules.concat([
 
 ]);
 
+// A one-handle smooth on-curve takes its direction from the straight; its handle slides along it under any modifier. Last, so these rules win.
+// prettier-ignore
+const tangentHandleRules = [
+  //   prev3       prevPrev    prev        the point   next        nextNext    Constrain   Action
+  [    ANY|NIL,    SMO|SHA,    SMO|UNS,    OFF|SEL,    ANY|UNS|NIL,ANY|NIL,    false,      "ConstrainPrevAngle"],
+  [    ANY|NIL,    SMO|SHA,    SMO|UNS,    OFF|SEL,    SHA|OFF,    ANY|NIL,    false,      "ConstrainPrevAngle"],
+];
+
 // prettier-ignore
 const alternateRules = [
   //   prev3       prevPrev    prev        the point   next        nextNext    Constrain   Action
@@ -1237,12 +1353,18 @@ const alternateRules = [
   [    ANY|NIL,    ANY|NIL,    ANY|SEL,    SMO|SEL,    OFF|SEL,    ANY|NIL,    false,      "ConstrainMiddle"],
 
   // Unselected smooth between sharp and off-curve, one of them selected
-  [    ANY|NIL,    ANY|NIL,    SHA|OFF|UNS,SMO|UNS,    OFF|SEL,    ANY|NIL,    true,       "Interpolate"],
-  [    ANY|NIL,    ANY|NIL,    SHA|OFF|SEL,SMO|UNS,    OFF|UNS,    ANY|NIL,    true,       "Interpolate"],
+  [    ANY|NIL,    ANY|SEL,    SMO|UNS,    OFF|UNS,    OFF|SHA|NIL,ANY|NIL,    true,       "Equalize"],
+
+  // Selected tangent point: its neighboring off-curve point should move
+  [    ANY|NIL,    OFF|SEL,    SMO|UNS,    OFF|UNS,    OFF|SHA|NIL,ANY|NIL,    true,       "RotateNextEqualLength"],
 
   // Two unselected smooth points between two off-curves, one of them selected
   [    ANY|NIL,    OFF|UNS,    SMO|UNS,    SMO|UNS,    OFF|SEL,    ANY|NIL,    true,       "InterpolatePrevPrevNext"],
   [    ANY|NIL,    OFF|SEL,    SMO|UNS,    SMO|UNS,    OFF|UNS,    ANY|NIL,    true,       "InterpolatePrevPrevNext"],
+
+  // Smooth on-curve with single off-curve (for on-curve interpolation)
+  [    ANY|NIL,    ANY|NIL,    SHA|OFF|UNS,SMO|UNS,    OFF|SEL,    ANY|NIL,    true,       "Interpolate"],
+  [    ANY|NIL,    ANY|NIL,    SHA|OFF|SEL,SMO|UNS,    OFF|UNS,    ANY|NIL,    true,       "Interpolate"],
 
   // An unselected smooth point between two selected off-curves
   [    ANY|NIL,    ANY|NIL,    OFF|SEL,    SMO|UNS,    OFF|SEL,    ANY|NIL,    true,       "Move"],
@@ -1250,25 +1372,31 @@ const alternateRules = [
   // Two unselected smooth points between two selected off-curves
   [    ANY|NIL,    OFF|SEL,    SMO|UNS,    SMO|UNS,    OFF|SEL,    ANY|NIL,    true,       "Move"],
 
-  // Two selected points locked by angle
-  [    ANY|NIL,    ANY,        SHA|SEL,    SMO|SEL,    OFF|UNS,    OFF|SHA|NIL,false,      "ConstrainMiddle"],
+  // Two angle-locked points: both straight ends stay on the line in either contour direction; the straight owns the handle angle, so the pair slides along it.
+  [    ANY|NIL,    ANY|NIL,    SHA|SEL,    SMO|SEL,    OFF|UNS,    OFF|SHA|NIL,false,      "ConstrainMiddle"],
+  [    ANY|NIL,    ANY|NIL,    OFF|UNS,    SMO|SEL,    SHA|SEL,    ANY|NIL,    false,      "ConstrainMiddle"],
   [    ANY|NIL,    ANY,        SMO|SEL,    SHA|SEL,    ANY|NIL,    ANY|NIL,    false,      "ConstrainPrevAngle"],
   [    ANY|NIL,    ANY,        SMO|SEL,    OFF|SEL,    ANY|NIL,    ANY|NIL,    false,      "ConstrainPrevAngle"],
 
   // Selected off-curve locked between two selected smooth points
   [    ANY|NIL,    ANY|NIL,    SMO|SEL,    OFF|SEL,    SMO|SEL,    ANY|NIL,    false,      "DontMove"],
 
-];
+].concat(tangentHandleRules);
 
 // prettier-ignore
 const alternateConstrainRules = alternateRules.concat([
 
-  [    ANY|NIL,    SHA|OFF|UNS,SMO|UNS,    SHA|OFF|SEL,ANY|NIL,    ANY|NIL,    false,      "ConstrainAroundPrevPrev"],
+  // Handle only; a selected corner ends the straight and moves on the axis.
+  [    ANY|NIL,    SHA|OFF|UNS,SMO|UNS,    OFF|SEL,    ANY|NIL,    ANY|NIL,    false,      "ConstrainAroundPrevPrev"],
+
+  // Alt rotates the opposite handle (RotateNextEqualLength), so Shift snaps around the on-curve too.
+  [    ANY|NIL,    OFF|UNS,    SMO|UNS,    OFF|SEL,    ANY|NIL,    ANY|NIL,    false,      "ConstrainHandle"],
 
   // Two unselected smooth points between two off-curves, one of them selected
   [    ANY|UNS,    SMO|UNS,    SMO|UNS,    OFF|SEL,    ANY|NIL,    ANY|NIL,    false,      "ConstrainAroundPrevPrevPrev"],
 
-]);
+  // Re-applied after the rotate rules, which would swing the handle off its straight.
+]).concat(tangentHandleRules);
 
 const behaviorTypes = {
   "default": {
@@ -1289,9 +1417,145 @@ const behaviorTypes = {
     actions: actionFactories,
   },
 
+  // Shift+Alt: axis-only moves; handles still snap to 0, 45, 90 degrees.
   "alternate-constrain": {
     matchTree: buildPointMatchTree(alternateConstrainRules),
     actions: actionFactories,
     constrainDelta: constrainHorVerDiag,
+    constrainMoveDelta: constrainHorVer,
+  },
+
+  "fixed-edge-point": {
+    matchTree: buildPointMatchTree(defaultRules),
+    actions: actionFactories,
+  },
+
+  "fixed-edge-point-compress": {
+    matchTree: buildPointMatchTree(defaultRules),
+    actions: actionFactories,
+  },
+
+  // With A: only the width write changes. A on a ribbon point writes the whole contour, so the tree matches no point.
+  "ribbon-distribute": {
+    matchTree: buildPointMatchTree([]),
+    actions: actionFactories,
+  },
+
+  "fixed-edge-point-independent": {
+    matchTree: buildPointMatchTree(defaultRules),
+    actions: actionFactories,
+  },
+
+  "fixed-edge-point-compress-independent": {
+    matchTree: buildPointMatchTree(defaultRules),
+    actions: actionFactories,
+  },
+
+  // Ordinary rules plus handle-length correction. X keeps angles and states its own axis, so no Shift variant.
+  "tension-aware": {
+    matchTree: buildPointMatchTree(defaultRules),
+    actions: actionFactories,
+  },
+
+  "power-tension-aware": {
+    matchTree: buildPointMatchTree(defaultRules),
+    actions: actionFactories,
+  },
+
+  // Alt with X/C: adds the tension point slide.
+  "tension-aware-proportional": {
+    matchTree: buildPointMatchTree(defaultRules),
+    actions: actionFactories,
+  },
+
+  "power-tension-aware-proportional": {
+    matchTree: buildPointMatchTree(defaultRules),
+    actions: actionFactories,
+  },
+
+  // Ribbon X: the entry writes the centerline through the ribbon path; no points match.
+  "ribbon-tension-aware": {
+    matchTree: buildPointMatchTree([]),
+    actions: actionFactories,
+  },
+
+  "ribbon-power-tension-aware": {
+    matchTree: buildPointMatchTree([]),
+    actions: actionFactories,
+  },
+
+  "ribbon-tension-aware-proportional": {
+    matchTree: buildPointMatchTree([]),
+    actions: actionFactories,
+  },
+
+  "ribbon-power-tension-aware-proportional": {
+    matchTree: buildPointMatchTree([]),
+    actions: actionFactories,
+  },
+
+  // Base expansion: the target entry's offset construction does everything; no points match.
+  "base-expand": {
+    matchTree: buildPointMatchTree([]),
+    actions: actionFactories,
+  },
+
+  "point-slide": {
+    matchTree: buildPointMatchTree([]),
+    actions: actionFactories,
+  },
+
+  // B: each handle slides along its line; the entry is the only writer.
+  "handle-length": {
+    matchTree: buildPointMatchTree([]),
+    actions: actionFactories,
+  },
+
+  "equalize": {
+    matchTree: buildPointMatchTree(defaultRules),
+    actions: actionFactories,
+  },
+
+  "equalize-constrain": {
+    matchTree: buildPointMatchTree(constrainRules),
+    actions: actionFactories,
+    constrainDelta: constrainHorVerDiag,
+  },
+
+  // Edge point drags are handled by the ribbon edge point executors; co-selected path points behave normally.
+  "edge-point-default": {
+    matchTree: buildPointMatchTree(defaultRules),
+    actions: actionFactories,
+  },
+
+  "edge-point-independent": {
+    matchTree: buildPointMatchTree(defaultRules),
+    actions: actionFactories,
+  },
+
+  "edge-point-interpolate": {
+    matchTree: buildPointMatchTree(defaultRules),
+    actions: actionFactories,
+  },
+
+  "edge-point-tangent": {
+    matchTree: buildPointMatchTree(defaultRules),
+    actions: actionFactories,
+  },
+
+  "edge-point-tangent-interpolate": {
+    matchTree: buildPointMatchTree(defaultRules),
+    actions: actionFactories,
+  },
+
+  // Generated handles: "generated-handle-move" (Z) moves them; the plain name still moves co-selected path points.
+  "generated-handle-default": {
+    matchTree: buildPointMatchTree(defaultRules),
+    actions: actionFactories,
+  },
+
+  "generated-handle-move": {
+    matchTree: buildPointMatchTree(defaultRules),
+    actions: actionFactories,
   },
 };

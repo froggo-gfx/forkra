@@ -54,6 +54,8 @@ export function makeConfig(options) {
     output: {
       path: destination,
       filename: options.production ? "[name].[contenthash].js" : "[name].js",
+      // Absolute chunk URLs; a subdirectory install overrides this below.
+      publicPath: "/",
       clean: true,
     },
     devtool: options.production ? false : "eval-source-map",

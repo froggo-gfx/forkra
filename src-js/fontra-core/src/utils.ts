@@ -58,6 +58,29 @@ export function consolidateCalls<Fn extends (...args: any[]) => void>(
   };
 }
 
+// Runs func once before the next repaint; falls back to a zero-delay timer without requestAnimationFrame.
+export function consolidateCallsToAnimationFrame<Fn extends (...args: any[]) => void>(
+  func: Fn
+): (...args: Parameters<Fn>) => void {
+  let didSchedule = false;
+
+  return (...args) => {
+    if (didSchedule) {
+      return;
+    }
+    didSchedule = true;
+    const run = () => {
+      didSchedule = false;
+      func(...args);
+    };
+    if (typeof requestAnimationFrame === "function") {
+      requestAnimationFrame(run);
+    } else {
+      setTimeout(run, 0);
+    }
+  };
+}
+
 export type TimeoutID = ReturnType<typeof setTimeout>;
 
 /**
@@ -284,17 +307,24 @@ export function valueInRange(min: number, v: number, max: number) {
 }
 
 export function parseSelection(selection: string[]) {
-  const result: Record<string, number[]> = {};
+  const result: Record<string, (number | string)[]> = {};
   for (const item of selection) {
-    const [tp, index] = item.split("/");
+    const sep = item.indexOf("/");
+    const tp = sep < 0 ? item : item.slice(0, sep);
+    const rest = sep < 0 ? "" : item.slice(sep + 1);
     if (result[tp] === undefined) {
       result[tp] = [];
     }
-    result[tp].push(parseInt(index, 10));
+    // Non-integer remainders stay raw (compound kinds, string ids).
+    const isPlainInteger = /^[0-9]+$/.test(rest);
+    result[tp].push(isPlainInteger ? parseInt(rest, 10) : rest);
   }
-  for (const indices of Object.values(result)) {
-    // Ensure indices are sorted
-    indices.sort((a, b) => a - b);
+  for (const values of Object.values(result)) {
+    values.sort((a, b) =>
+      typeof a === "number" && typeof b === "number"
+        ? a - b
+        : String(a).localeCompare(String(b))
+    );
   }
   return result;
 }
@@ -363,8 +393,10 @@ export async function fetchJSON(url: string, options: Parameters<typeof fetch>[1
 const nonTypeableInputTypes = new Set(["range", "checkbox", "radio", "button"]);
 
 export function isActiveElementTypeable() {
-  const element = findNestedActiveElement(document.activeElement);
+  return isElementTypeable(findNestedActiveElement(document.activeElement));
+}
 
+export function isElementTypeable(element: Element | null | undefined) {
   if (!(element instanceof HTMLElement)) {
     return false;
   }
@@ -392,6 +424,28 @@ export function findNestedActiveElement(element?: Element | null): Element | nul
   return element?.shadowRoot?.activeElement
     ? findNestedActiveElement(element.shadowRoot.activeElement)
     : element;
+}
+
+// Focusable fields under root in document order, including shadow trees; disabled and hidden ones skipped.
+export function fieldStopsWithin(root: Element | ShadowRoot): HTMLElement[] {
+  const found: HTMLElement[] = [];
+  const walk = (node: Element | ShadowRoot) => {
+    for (const child of node.children) {
+      if (
+        (isElementTypeable(child) || child.hasAttribute("data-field-stop")) &&
+        !(child as HTMLInputElement).disabled &&
+        (child as HTMLElement).getClientRects().length
+      ) {
+        found.push(child as HTMLElement);
+      }
+      if (child.shadowRoot) {
+        walk(child.shadowRoot);
+      }
+      walk(child);
+    }
+  };
+  walk(root);
+  return found;
 }
 
 export function fileNameExtension(name: string) {

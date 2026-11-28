@@ -1,3 +1,4 @@
+import { DesktopCloseSession } from "@fontra/core/desktop-close.js";
 import { makeFontraMenuBar } from "@fontra/core/fontra-menus.js";
 import * as html from "@fontra/core/html-utils.js";
 import { ensureLanguageHasLoaded, translate } from "@fontra/core/localization.js";
@@ -11,11 +12,9 @@ import { EditorBehaviorPanel } from "./panel-editor-behavior.js";
 import { PluginsManagerPanel } from "./panel-plugins-manager.js";
 import { ServerInfoPanel } from "./panel-server-info.js";
 import { ShortCutsPanel } from "./panel-shortcuts.js";
-import { ThemeSettingsPanel } from "./panel-theme-settings.js";
 
 const panelClasses = [
   ShortCutsPanel,
-  ThemeSettingsPanel,
   DisplayLanguagePanel,
   ClipboardPanel,
   EditorBehaviorPanel,
@@ -25,6 +24,8 @@ const panelClasses = [
 
 export class ApplicationSettingsController {
   async start() {
+    // No fontController: close only flushes preferences.
+    this.desktopCloseSession = new DesktopCloseSession(this);
     await ensureLanguageHasLoaded;
 
     const myMenuBar = makeFontraMenuBar(["File"], this);

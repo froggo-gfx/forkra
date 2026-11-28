@@ -403,7 +403,7 @@ class CrossAxisMappingBox extends HTMLElement {
       html.createDomElement("icon-button", {
         class: "fontra-ui-font-info-cross-axis-mapping-panel-icon open-close-icon",
         id: "open-close-icon",
-        src: "/tabler-icons/chevron-up.svg",
+        src: "chevron-up",
         open: false,
         onclick: (event) => this.toggleShowHide(event.altKey),
       })
@@ -442,10 +442,11 @@ class CrossAxisMappingBox extends HTMLElement {
             "inactive"
           ),
           html.createDomElement("icon-button", {
-            class: "fontra-ui-font-info-cross-axis-mapping-panel-icon",
-            src: "/tabler-icons/trash.svg",
-            onclick: (event) => this.deleteCrossAxisMapping(),
-            title: translate("cross-axis-mapping.delete"),
+            "class": "fontra-ui-font-info-cross-axis-mapping-panel-icon",
+            "src": "delete",
+            "onclick": (event) => this.deleteCrossAxisMapping(),
+            "data-tooltip": translate("cross-axis-mapping.delete.tooltip"),
+            "data-tooltipposition": "left",
           }),
         ]
       )
@@ -570,7 +571,11 @@ function buildElementLocationsLabel(axis) {
 function buildElementLocationsCheckboxes(axis, controller, checkboxId) {
   const element = labeledCheckbox(null, controller, axis.name);
   element.className = "fontra-ui-font-info-cross-axis-mapping-panel-checkboxes";
-  element.title = translate("cross-axis-mapping.axis-participates");
+  element.setAttribute(
+    "data-tooltip",
+    translate("cross-axis-mapping.axis-participates.tooltip")
+  );
+  element.setAttribute("data-tooltipposition", "right");
   element.firstChild.id = checkboxId;
   return element;
 }

@@ -1,0 +1,338 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <link href="/css/shared.css" rel="stylesheet" />
+    <link href="/css/core.css" rel="stylesheet" />
+    <link href="./assets/kerning.css" rel="stylesheet" />
+    <link href="/css/tooltip.css" rel="stylesheet" />
+    <title>Kerning</title>
+    <script type="importmap">
+      {
+        "imports": {
+          "fontra/": "/"
+        }
+      }
+    </script>
+  </head>
+  <body>
+    <modal-dialog></modal-dialog>
+    <div id="global-loader-spinner"></div>
+    <div class="top-bar-container"></div>
+    <div class="main-container">
+      <div class="kerning-column sidebar-container kerning-left">
+        <div class="sidebar-resize-gutter" data-grow-direction="right"></div>
+        <div id="kerning-pairtable-section">
+          <div class="card">
+            <div id="kerning-pairtable-title-row" class="card-heading-row">
+              <h2 id="kerning-pairtable-title" class="card-heading">Kerning</h2>
+              <segmented-control id="kerning-pairtable-tabs" small></segmented-control>
+            </div>
+            <div id="kerning-pairtable-controls">
+              <ui-text-input
+                id="kerning-pairtable-glyph"
+                data-tooltipkey="kerning.tooltip.pair-filter"
+                data-tooltipposition="top"
+                placeholder="Glyphs or @classes, e.g. A, @O, o!"
+              ></ui-text-input>
+
+              <span
+                id="kerning-pairtable-glyph-error"
+                class="kerning-pairtable-input-error"
+                role="status"
+              ></span>
+
+              <div id="kerning-filters-accordion-slot"></div>
+              <div id="kerning-pairtable-filter-body">
+                <labeled-toggle
+                  id="kerning-pairtable-filter-only-marked"
+                ></labeled-toggle>
+                <div id="kerning-pairtable-switches">
+                  <ui-checkmark
+                    id="kerning-pairtable-hide-zero-current"
+                    label="zero value"
+                  ></ui-checkmark>
+                  <ui-checkmark
+                    id="kerning-pairtable-show-members"
+                    label="class members"
+                  ></ui-checkmark>
+                  <ui-checkmark
+                    id="kerning-pairtable-filter-hidden"
+                    label="show hidden"
+                  ></ui-checkmark>
+                </div>
+
+                <div id="kerning-pairtable-filters">
+                  <div id="kerning-pairtable-filter-side-slot"></div>
+                  <div id="kerning-pairtable-filter-unicode-slot"></div>
+                  <div id="kerning-pairtable-filter-relationships-slot"></div>
+                  <div id="kerning-pairtable-filter-glyphset-slot"></div>
+                </div>
+              </div>
+            </div>
+
+            <div class="kerning-pairtable-group">
+              <div id="kerning-pairtable-table-mount"></div>
+            </div>
+
+            <div id="kerning-pairtable-actions">
+              <text-button id="kerning-pairtable-apply-selected" size="S"
+                >Apply suggestions</text-button
+              >
+              <text-button id="kerning-pairtable-reset-zero" size="S"
+                >Set to 0</text-button
+              >
+              <text-button id="kerning-pairtable-deselect" size="S"
+                >Deselect</text-button
+              >
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="kerning-column kerning-middle">
+        <div id="kerning-middle-resize-gutter"></div>
+        <div id="kerning-toolbar" class="toolbar">
+          <div class="toolbar-group">
+            <div
+              class="toolbar-select"
+              data-tool="pointer-tool"
+              data-tooltipkey="kerning.tooltip.select"
+              data-tooltipposition="bottom"
+            >
+              <inline-svg class="toolbar-icon" src="tool-pointer"></inline-svg>
+            </div>
+            <div
+              class="toolbar-select"
+              data-tool="sidebearing-tool"
+              data-tooltipkey="kerning.tooltip.spacing"
+              data-tooltipposition="bottom"
+            >
+              <inline-svg class="toolbar-icon" src="tool-spacing"></inline-svg>
+            </div>
+            <div
+              class="toolbar-select"
+              data-tool="kerning-tool"
+              data-tooltipkey="kerning.tooltip.kerning"
+              data-tooltipposition="bottom"
+            >
+              <inline-svg class="toolbar-icon" src="tool-kerning"></inline-svg>
+            </div>
+            <div
+              class="toolbar-select"
+              data-tool="hand-tool"
+              data-tooltipkey="kerning.tooltip.hand"
+              data-tooltipposition="bottom"
+            >
+              <inline-svg class="toolbar-icon" src="tool-hand"></inline-svg>
+            </div>
+          </div>
+          <div class="toolbar-group">
+            <div
+              class="toolbar-select"
+              data-zoom="zoom-out"
+              data-tooltipkey="kerning.tooltip.zoom-out"
+              data-tooltipposition="bottom"
+            >
+              <inline-svg class="toolbar-icon" src="zoom-out"></inline-svg>
+            </div>
+            <div
+              class="toolbar-select"
+              data-zoom="zoom-in"
+              data-tooltipkey="kerning.tooltip.zoom-in"
+              data-tooltipposition="bottom"
+            >
+              <inline-svg class="toolbar-icon" src="zoom-in"></inline-svg>
+            </div>
+            <div
+              class="toolbar-select"
+              data-zoom="zoom-fit"
+              data-tooltipkey="kerning.tooltip.zoom-fit"
+              data-tooltipposition="bottom"
+            >
+              <inline-svg class="toolbar-icon" src="center-glyph"></inline-svg>
+            </div>
+            <div
+              class="toolbar-select"
+              data-zoom="toggle-fullscreen"
+              data-tooltipkey="kerning.tooltip.fullscreen"
+              data-tooltipposition="bottom"
+            >
+              <inline-svg class="toolbar-icon" src="full-screen"></inline-svg>
+            </div>
+          </div>
+        </div>
+        <div id="kerning-middle-top" class="canvas-card">
+          <div id="kerning-view-container">
+            <!-- Must be "edit-canvas": the shared SidebearingTool/KerningTool forward events via document.querySelector("#edit-canvas"). -->
+            <canvas
+              id="edit-canvas"
+              class="focus-preferred"
+              tabindex="1"
+              lang="en"
+              style="position: absolute; width: 100%; height: 100%"
+            ></canvas>
+            <div id="metric-handle-container"></div>
+            <div id="kerning-font-filters" class="canvas-corner top-left" hidden>
+              <div id="kerning-font-preview-glyphset-slot"></div>
+              <div id="kerning-font-preview-subset-slot"></div>
+            </div>
+            <div
+              id="kerning-suggestion-preview-toggle-container"
+              class="canvas-corner top-right"
+            ></div>
+            <span id="kerning-preview-pairs-filter" hidden>
+              <span id="kerning-preview-pairs-filter-label"></span>
+              <icon-button
+                id="kerning-preview-pairs-filter-close"
+                size="M"
+                aria-label="Clear previewed pairs"
+              ></icon-button>
+            </span>
+            <div
+              id="kerning-font-grid-container"
+              class="kerning-font-grid-hidden"
+            ></div>
+            <div class="canvas-corner bottom-right kerning-preview-toolbar">
+              <div id="kerning-chip-selector"></div>
+            </div>
+          </div>
+        </div>
+        <div id="kerning-middle-bottom" class="canvas-card">
+          <div id="autokern-class-panel-slot">
+            <div id="autokern-class-panel">
+              <section id="autokern-class-create">
+                <div class="card-heading-row">
+                  <h2 class="card-heading">classes</h2>
+                  <div id="autokern-class-new-row">
+                    <span id="autokern-class-new-label">
+                      <span class="field-label">New class</span>
+                    </span>
+                    <div
+                      id="autokern-class-new-controls"
+                      class="selection-row-group-icons tray"
+                    ></div>
+                  </div>
+                </div>
+                <div id="autokern-class-list"></div>
+              </section>
+              <div id="autokern-class-swatch-strip"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="kerning-column sidebar-container kerning-right">
+        <div class="sidebar-resize-gutter" data-grow-direction="left"></div>
+        <div id="kerning-panel-container">
+          <section class="card card--headed" id="kerning-setup-card">
+            <div class="card-heading-row">
+              <h2 class="card-heading">setup</h2>
+              <div id="kerning-status-source-slot"></div>
+            </div>
+            <div id="kerning-phrase-section">
+              <div id="kerning-phrase-controls-row">
+                <div id="kerning-preset-row">
+                  <div id="kerning-preset-slot"></div>
+                  <div id="kerning-preset-add-slot"></div>
+                  <input
+                    type="file"
+                    id="kerning-preset-file-input"
+                    accept=".txt"
+                    hidden
+                  />
+                </div>
+                <div id="kerning-align-row"></div>
+              </div>
+              <ui-text-input
+                id="kerning-phrase-input"
+                placeholder="Type text to preview"
+                multiline
+              ></ui-text-input>
+            </div>
+          </section>
+
+          <section class="card card--headed" id="kerning-autokern-card">
+            <div class="card-heading-row">
+              <h2 class="card-heading">autokern</h2>
+              <div id="kerning-run-row" class="selection-row-group-icons tray"></div>
+            </div>
+
+            <div id="kerning-parameters-section">
+              <div class="field-group">
+                <span class="field-label">Suggestion range</span>
+                <div class="field-pair">
+                  <div id="kerning-param-threshold-slot"></div>
+                  <div id="kerning-param-max-threshold-slot"></div>
+                </div>
+              </div>
+              <div class="field-group">
+                <span
+                  class="field-label"
+                  data-tooltipkey="kerning.tooltip.exception-threshold"
+                  data-tooltipposition="top"
+                  >Exception threshold</span
+                >
+                <div id="kerning-param-group-threshold-slot"></div>
+              </div>
+              <div id="kerning-status-counts">
+                <span id="kerning-status-cached"></span>
+                <span id="kerning-status-threshold"></span>
+                <span id="kerning-status-junk"></span>
+                <span id="kerning-status-coverage"></span>
+              </div>
+            </div>
+
+            <div id="kerning-autokern-accordion-slot"></div>
+
+            <div id="kerning-stale-section" class="kerning-accordion-body">
+              <div id="kerning-stale-summary">
+                <span>Changed: <span id="kerning-stale-count"></span></span>
+                <span class="dot-separator"></span>
+                <span>New glyphs: <span id="kerning-stale-new-count"></span></span>
+              </div>
+              <div class="button-row">
+                <text-button id="kerning-stale-rerun-button" size="S" disabled
+                  >Re-measure</text-button
+                >
+                <text-button id="kerning-stale-recalc-button" size="S" disabled
+                  >Update spacing</text-button
+                >
+                <div id="kerning-stale-hint-slot"></div>
+              </div>
+              <p id="kerning-stale-progress"></p>
+            </div>
+
+            <div
+              id="kerning-suggestion-preview-section"
+              class="kerning-accordion-body"
+            ></div>
+
+            <div id="kerning-analytics-section" class="kerning-accordion-body">
+              <dl id="kerning-analytics-list">
+                <div class="kerning-analytics-row">
+                  <dt>Changed and new glyphs</dt>
+                  <dd id="kerning-analytics-stale-count">0 glyphs</dd>
+                </div>
+                <div class="kerning-analytics-row">
+                  <dt>Exceptions</dt>
+                  <dd id="kerning-analytics-exceptions-count">0 pairs</dd>
+                </div>
+                <div class="kerning-analytics-row">
+                  <dt>Possible exceptions</dt>
+                  <dd id="kerning-analytics-potential-count">0 pairs</dd>
+                </div>
+                <div class="kerning-analytics-row">
+                  <dt>Hidden rows</dt>
+                  <dd id="kerning-analytics-hidden-count">0 rows</dd>
+                </div>
+              </dl>
+              <div id="kerning-calibration-body"></div>
+            </div>
+          </section>
+        </div>
+      </div>
+    </div>
+  </body>
+  <script src="@fontra/views-kerning/start.js" type="module"></script>
+</html>

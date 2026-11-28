@@ -96,6 +96,26 @@ interface RemoteFont {
   isReadOnly(): Promise<boolean>;
 
   /**
+   * The desktop save barrier: wait for the write queue and any backend
+   * buffer to be flushed, and report the current/reverted write-error
+   * serial. `ok` is true only once this connection has acknowledged the
+   * current `writeErrorSerial` through `acknowledgeWriteError`.
+   */
+  flushChanges(): Promise<{
+    ok: boolean;
+    writeErrorSerial: number;
+    error: string | null;
+  }>;
+
+  /**
+   * Acknowledge a reported/reverted write failure up to `serial`, so that a
+   * subsequent `flushChanges()` reports `ok: true` again. Never retries the
+   * write or deletes the error evidence; a later failure gets a new, larger
+   * serial.
+   */
+  acknowledgeWriteError(serial: number): Promise<void>;
+
+  /**
    * Tell the backend that we are interested in receiving `externalChange` events for this font.
    * @param pathOrPattern
    * @param wantLiveChanges

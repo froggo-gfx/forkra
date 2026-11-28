@@ -18,6 +18,11 @@ import { themeColorCSS } from "./theme-support.js";
 
 export const MenuItemDivider = { title: "-" };
 
+// A caption over the following items; skipped by pointer and keys.
+export function menuItemHeading(title) {
+  return { heading: title };
+}
+
 export function showMenu(menuItems, position, options) {
   MenuPanel.closeMenuPanels({});
   const container = getMenuContainer();
@@ -43,12 +48,20 @@ export class MenuPanel extends SimpleElement {
     }
   }
 
+  // Light colours are core.css tokens; dark ones hand-picked. Hovered items are lime; items with an open submenu grey.
   static colors = {
-    "background-color": ["#f0f0f0", "#333"],
-    "foreground-color": ["black", "white"],
-    "background-active-color": ["var(--fontra-red-color)", "var(--fontra-red-color)"],
-    "foreground-active-color": ["white", "white"],
-    "background-color-with-open-submenu": ["#dedede", "#555"],
+    "menu-background-color": ["var(--surface-base-basic-0)", "#2a2a2a"],
+    "menu-border-color": ["var(--line-base-basic-0)", "#3a3a3a"],
+    "menu-shadow-color": ["var(--shadow-base-1)", "#0008"],
+    "menu-rule-color": ["var(--line-base-basic-1)", "#3a3a3a"],
+    "menu-text-color": ["var(--text-base-basic-3)", "#b0b0b0"],
+    "menu-shortcut-color": ["var(--text-base-basic-4)", "#6a6a6a"],
+    "menu-disabled-text-color": ["var(--text-base-basic-5)", "#5a5a5a"],
+    "menu-open-background-color": ["var(--surface-base-basic-2)", "#3a3a3a"],
+    "menu-open-text-color": ["var(--text-base-basic-2)", "#e0e0e0"],
+    "menu-selected-background-color": ["var(--surface-color-lime-basic-3)", "#5f7310"],
+    "menu-selected-text-color": ["var(--text-color-lime-basic-2)", "#e8f5b0"],
+    "menu-selected-shortcut-color": ["var(--text-color-lime-basic-4)", "#c2dc4a"],
   };
 
   static styles = `
@@ -57,13 +70,15 @@ export class MenuPanel extends SimpleElement {
     :host {
       position: absolute;
       z-index: 10000;
-      color: var(--foreground-color);
-      background-color: var(--background-color);
-      border-radius: 6px;
-      border: solid gray 0.5px;
+      color: var(--menu-text-color);
+      background-color: var(--menu-background-color);
+      border-radius: var(--corner-outer-l);
+      border: 1px solid var(--menu-border-color);
       outline: none;
-      box-shadow: 2px 3px 10px #00000020;
-      font-size: 1rem;
+      box-shadow: 0 2px 8px var(--menu-shadow-color);
+      font: var(--ui-text-label-xs);
+      letter-spacing: var(--ui-tracking);
+      font-feature-settings: "case" 1;
       user-select: none;
       cursor: default;
       max-height: calc(100vh - 0.3em);
@@ -71,49 +86,84 @@ export class MenuPanel extends SimpleElement {
     }
 
     .menu-container {
-      margin: 0.2em 0em 0.3em 0em; /* top, right, bottom, left */
+      padding: var(--padding-l);
+      min-width: 104px;
     }
 
     .menu-item-divider {
       border: none;
-      border-top: 1px solid #80808080;
-      height: 1px;
-      margin: 0.3em 0 0.2em 0;
+      border-top: 1px solid var(--menu-rule-color);
+      height: 0;
+      margin: var(--padding-l) calc(-1 * var(--padding-l));
+    }
+
+    .menu-section-heading {
+      padding: 8px 6px 6px;
+      font: 400 normal 6px / 8px var(--ui-font-mono);
+      font-stretch: 90%;
+      letter-spacing: -0.02em;
+      text-transform: uppercase;
+      color: var(--menu-shortcut-color);
+      white-space: nowrap;
     }
 
     .context-menu-item {
-      display: grid;
-      grid-template-columns: 1em auto;
+      display: flex;
       align-items: center;
-      gap: 0em;
-      padding: 0.1em 0.8em 0.1em 0.5em; /* top, right, bottom, left */
-      color: #8080a0;
-    }
-
-    .has-open-submenu {
-      background-color: var(--background-color-with-open-submenu);
+      gap: 4px;
+      padding: 4px 6px;
+      border-radius: var(--corner-inner-l);
+      color: var(--menu-disabled-text-color);
     }
 
     .context-menu-item.enabled {
       color: inherit;
     }
 
+    .has-open-submenu {
+      background-color: var(--menu-open-background-color);
+      color: var(--menu-open-text-color) !important;
+    }
+
     .context-menu-item.enabled.selected {
-      color: var(--foreground-active-color);
-      background-color: var(--background-active-color);
+      color: var(--menu-selected-text-color);
+      background-color: var(--menu-selected-background-color);
       cursor: pointer;
     }
 
+    .check-mark {
+      flex: none;
+      width: 8px;
+    }
+
     .item-content {
+      flex: 1 1 auto;
       display: flex;
-      gap: 0.5em;
+      align-items: center;
+      gap: 4px;
       justify-content: space-between;
       text-wrap: nowrap;
     }
 
+    .item-content > span {
+      color: var(--menu-shortcut-color);
+    }
+
+    .context-menu-item.enabled.selected .item-content > span {
+      color: var(--menu-selected-shortcut-color);
+    }
+
     .submenu-icon {
-      width: 1.1em;
-      height: 1.1em;
+      width: 6px;
+      height: 6px;
+      flex: none;
+      transform: rotate(-90deg);
+    }
+
+    .submenu-icon > inline-svg {
+      display: block;
+      width: 6px;
+      height: 6px;
     }
   `;
 
@@ -236,6 +286,13 @@ export class MenuPanel extends SimpleElement {
       let itemElement;
       if (item === MenuItemDivider || item.title === "-") {
         itemElement = html.hr({ class: "menu-item-divider" });
+      } else if (item.heading !== undefined) {
+        itemElement = html.div({ class: "menu-section-heading" }, [item.heading]);
+      } else if (item.element) {
+        // The caller's element as is; its presses and keys do not close or search the menu.
+        itemElement = item.element;
+        itemElement.onmousedown = (event) => event.stopPropagation();
+        itemElement.onkeydown = (event) => event.stopPropagation();
       } else {
         const classNames = ["context-menu-item"];
         if ((!hasSubMenu || item.getItems().length > 0) && item.enabled()) {
@@ -244,20 +301,19 @@ export class MenuPanel extends SimpleElement {
         if (hasSubMenu) {
           classNames.push("with-submenu");
         }
+        if (item.checked) {
+          classNames.push("checked");
+        }
         const itemElementContent = [
-          html.div({ class: "check-mark" }, [item.checked ? "✓" : ""]),
+          ...("checked" in item
+            ? [html.div({ class: "check-mark" }, [item.checked ? "✓" : ""])]
+            : []),
           html.div({ class: "item-content" }, [
             typeof item.title === "function"
               ? item.title()
               : item.title || getActionTitle(item.actionIdentifier),
             hasSubMenu
-              ? html.div(
-                  {
-                    class: "submenu-icon",
-                    style: "transform: translate(0, 0.15em)",
-                  },
-                  [new InlineSVG(`/tabler-icons/chevron-right.svg`)]
-                )
+              ? html.div({ class: "submenu-icon" }, [new InlineSVG("chevron-down")])
               : html.span({}, [
                   getShortCutRepresentationFromActionIdentifier(item.actionIdentifier),
                 ]),
@@ -295,6 +351,14 @@ export class MenuPanel extends SimpleElement {
               event.preventDefault();
               event.stopImmediatePropagation();
               if (item.enabled() && !(typeof item.getItems === "function")) {
+                // `confirmTitle` requires a second click; the text changes in place.
+                if (item.confirmTitle && !itemElement.dataset.confirming) {
+                  itemElement.dataset.confirming = "true";
+                  itemElement.style.minWidth = `${itemElement.offsetWidth}px`;
+                  itemElement.querySelector(".item-content").firstChild.textContent =
+                    item.confirmTitle;
+                  return;
+                }
                 if (item.actionIdentifier) {
                   doPerformAction(item.actionIdentifier, event);
                 } else {

@@ -1,0 +1,76 @@
+/* `data-tooltip` sets the text, `data-tooltiptitle` a heading, `data-tooltipposition` the side. armed-tooltip.js shows it in the top layer, so panels cannot clip it. */
+
+[data-tooltip] {
+  position: relative;
+}
+
+.fontra-tooltip {
+  box-sizing: border-box;
+  width: max-content;
+  max-width: 110px;
+  margin: 0;
+  inset: auto;
+  border: 0;
+  border-radius: 6px;
+  padding: 8px;
+  overflow: visible;
+  background: var(--surface-base-basic-0);
+  color: var(--text-base-basic-3);
+  font: 300 condensed 9px / 12px var(--ui-font-sans);
+  letter-spacing: 0.01em;
+  font-feature-settings: "case" 1;
+  overflow-wrap: break-word;
+  /* Four 1px drop shadows outline the box and arrow as one shape. */
+  filter: drop-shadow(1px 0 0 var(--line-base-basic-0))
+    drop-shadow(-1px 0 0 var(--line-base-basic-0))
+    drop-shadow(0 1px 0 var(--line-base-basic-0))
+    drop-shadow(0 -1px 0 var(--line-base-basic-0))
+    drop-shadow(0 0 2px var(--shadow-base-1));
+  pointer-events: none;
+}
+
+.fontra-tooltip-title {
+  margin-bottom: 3px;
+  font: 500 ultra-expanded 8px / 10px var(--ui-font-heading);
+  letter-spacing: 0;
+  white-space: nowrap;
+}
+
+.fontra-tooltip-hotkey {
+  margin-top: 5px;
+  color: var(--text-base-basic-4);
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.fontra-tooltip::before {
+  content: "";
+  position: absolute;
+  left: var(--tooltip-arrow-x, 50%);
+  top: var(--tooltip-arrow-y, 50%);
+  width: 8px;
+  height: 4px;
+  background: var(--surface-base-basic-0);
+  clip-path: polygon(50% 0, 100% 100%, 0 100%);
+  translate: -50% -50%;
+}
+
+.fontra-tooltip[data-side="bottom"]::before {
+  top: -2px;
+}
+
+.fontra-tooltip[data-side="top"]::before {
+  top: calc(100% + 2px);
+  rotate: 180deg;
+}
+
+.fontra-tooltip[data-side="right"]::before {
+  left: -2px;
+  rotate: -90deg;
+}
+
+.fontra-tooltip[data-side="left"]::before {
+  left: calc(100% + 2px);
+  rotate: 90deg;
+}

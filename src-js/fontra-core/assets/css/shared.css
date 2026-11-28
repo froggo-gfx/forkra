@@ -40,3 +40,1074 @@ button,
 input[type="button"]:focus {
   outline: none;
 }
+
+/* Every shadow root links this file, so these rules reach panels, accordions and popovers. */
+
+.card-column,
+.card,
+.card-heading,
+.field-label,
+.checkmark-row {
+  --shared-surface-light: var(--fontra-theme-marker) var(--surface-base-basic-1);
+  --shared-surface-dark: #1e1e1e;
+  --shared-surface: var(--shared-surface-light, var(--shared-surface-dark));
+  --shared-card-light: var(--fontra-theme-marker) #fff;
+  --shared-card-dark: #2a2a2a;
+  --shared-card: var(--shared-card-light, var(--shared-card-dark));
+  --shared-line-light: var(--fontra-theme-marker) var(--line-base-basic-1);
+  --shared-line-dark: rgba(255, 255, 255, 0.05);
+  --shared-line: var(--shared-line-light, var(--shared-line-dark));
+  --shared-heading-light: var(--fontra-theme-marker) var(--text-base-basic-5);
+  --shared-heading-dark: #6a6a6a;
+  --shared-heading: var(--shared-heading-light, var(--shared-heading-dark));
+  --shared-label-light: var(--fontra-theme-marker) var(--text-base-basic-3);
+  --shared-label-dark: #9a9a9a;
+  --shared-label: var(--shared-label-light, var(--shared-label-dark));
+  --shared-label-hover-light: var(--fontra-theme-marker) var(--text-base-basic-2);
+  --shared-label-hover-dark: #e0e0e0;
+  --shared-label-hover: var(--shared-label-hover-light, var(--shared-label-hover-dark));
+  --shared-label-disabled-light: var(--fontra-theme-marker) var(--text-base-basic-4);
+  --shared-label-disabled-dark: #6a6a6a;
+  --shared-label-disabled: var(
+    --shared-label-disabled-light,
+    var(--shared-label-disabled-dark)
+  );
+  --shared-check-light: var(--fontra-theme-marker) var(--surface-base-basic-2);
+  --shared-check-dark: #444444;
+  --shared-check: var(--shared-check-light, var(--shared-check-dark));
+  --shared-check-hover-light: var(--fontra-theme-marker) var(--surface-base-basic-4);
+  --shared-check-hover-dark: #555555;
+  --shared-check-hover: var(--shared-check-hover-light, var(--shared-check-hover-dark));
+  --shared-check-line-light: var(--fontra-theme-marker) var(--line-base-basic-2);
+  --shared-check-line-dark: rgba(255, 255, 255, 0.05);
+  --shared-check-line: var(--shared-check-line-light, var(--shared-check-line-dark));
+  --shared-check-line-hover-light: var(--fontra-theme-marker) var(--line-base-basic-4);
+  --shared-check-line-hover-dark: rgba(255, 255, 255, 0.1);
+  --shared-check-line-hover: var(
+    --shared-check-line-hover-light,
+    var(--shared-check-line-hover-dark)
+  );
+}
+
+.card-column {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px;
+  overflow: hidden auto;
+  background-color: var(--shared-surface);
+}
+
+.card {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 8px;
+  background-color: var(--shared-card);
+  background-clip: padding-box;
+  border: var(--hairline) solid var(--shared-line);
+  border-radius: 14px;
+}
+
+.card-heading-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.card-heading {
+  margin: 0;
+  font: var(--ui-text-heading-h1);
+  letter-spacing: var(--ui-tracking-sans);
+  text-transform: uppercase;
+  color: var(--shared-heading);
+}
+
+.field-group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.field-label {
+  font: var(--ui-text-heading-h5);
+  letter-spacing: var(--ui-tracking);
+  color: var(--shared-label);
+}
+
+.row-label {
+  font: var(--ui-text-label-xs);
+  letter-spacing: var(--ui-tracking);
+  color: var(--text-base-basic-3);
+  white-space: nowrap;
+}
+
+.row-group-title {
+  grid-column: 1 / -1;
+  margin-top: 4px;
+  font: var(--ui-text-heading-h5);
+  letter-spacing: var(--ui-tracking);
+  color: var(--text-base-basic-3);
+}
+
+.terminal-type-title {
+  font: var(--ui-text-label-xs);
+  letter-spacing: var(--ui-tracking);
+  font-feature-settings: "case" 1;
+  text-transform: uppercase;
+  color: var(--text-base-basic-3);
+}
+
+.field-pair {
+  display: flex;
+  gap: 4px;
+}
+
+.field-pair > * {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.linked-pair {
+  display: flex;
+  flex: 1 1 0;
+  min-width: 0;
+  align-items: center;
+}
+
+.linked-pair > input-field-large {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.checkmark-wrap {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 12px;
+}
+
+.checkmark-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+  font: var(--ui-text-label-xs);
+  letter-spacing: var(--ui-tracking);
+  font-feature-settings: "case" 1;
+  color: var(--shared-label);
+  white-space: nowrap;
+}
+
+.checkmark {
+  appearance: none;
+  flex: none;
+  margin: 0;
+  width: 12px;
+  height: 12px;
+  border: 1px solid var(--shared-check-line);
+  border-bottom: none;
+  border-radius: var(--corner-outer-xs);
+  background: var(--shared-check) center / contain no-repeat;
+  cursor: pointer;
+}
+
+input[type="checkbox"] + label {
+  font: var(--ui-text-label-xs);
+  letter-spacing: var(--ui-tracking);
+  font-feature-settings: "case" 1;
+}
+
+.checkmark-row:hover .checkmark {
+  background-color: var(--shared-check-hover);
+  border-color: var(--shared-check-line-hover);
+}
+
+.checkmark:checked,
+.checkmark-row:hover .checkmark:checked {
+  border: none;
+  background-color: transparent;
+  background-image: url("/images/checkbox-on-rest.svg");
+}
+
+.checkmark-row:hover .checkmark:checked {
+  background-image: url("/images/checkbox-on-hover.svg");
+}
+
+.checkmark-row:hover {
+  color: var(--shared-label-hover);
+}
+
+.checkmark-row:has(:disabled) {
+  color: var(--shared-label-disabled);
+  cursor: default;
+}
+
+.checkmark:disabled {
+  border: none;
+  background: url("/images/checkbox-disabled.svg") center / contain no-repeat;
+}
+
+.settings-card {
+  display: flex;
+  flex-direction: column;
+  min-width: 180px;
+}
+
+.settings-card-heading {
+  padding: 10px 12px;
+  border-bottom: var(--hairline) solid var(--line-base-basic-1);
+  font: var(--ui-text-heading-h4);
+  letter-spacing: var(--ui-tracking);
+  text-transform: uppercase;
+  color: var(--text-base-basic-3);
+}
+
+.settings-card-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 12px 16px;
+}
+
+.segmented-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font: var(--ui-text-heading-h5);
+  letter-spacing: var(--ui-tracking);
+  color: var(--text-base-basic-3);
+  white-space: nowrap;
+}
+
+.card > ui-accordion[switch] {
+  margin: 0 -8px;
+}
+
+.card-subheading {
+  flex: 1;
+  margin: 0;
+  font: var(--ui-text-heading-h2);
+  letter-spacing: var(--ui-tracking-sans);
+  text-transform: uppercase;
+  color: var(--text-base-basic-3);
+}
+
+.card-note {
+  font: var(--ui-text-label-s);
+  letter-spacing: var(--ui-tracking);
+  font-feature-settings: "case" 1;
+  color: var(--text-base-basic-3);
+}
+
+.card-note[hidden] {
+  display: none;
+}
+
+.checkbox-group {
+  width: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 12px;
+}
+
+.glyph-set-container {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+}
+
+.glyph-set-container > data-table {
+  align-self: stretch;
+}
+
+.glyphset-error-button {
+  color: var(--fontra-light-red-color);
+  opacity: 0;
+}
+
+.glyphset-error-button:not(.glyphset-error):not(.loading) {
+  display: none;
+}
+
+.glyphset-error-button.glyphset-error {
+  opacity: 1;
+}
+
+.glyphset-error-button.loading {
+  opacity: 1;
+  color: #8888;
+  animation: loading-spinner 0.8s linear infinite;
+}
+
+@keyframes loading-spinner {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+glyph-cell-view .placeholder-label {
+  font-size: 0.9em;
+  opacity: 40%;
+}
+
+glyph-cell-view .font-overview-accordion-item {
+  display: block;
+  height: 100%;
+  width: 100%;
+  overflow-y: auto;
+}
+
+glyph-cell-view .glyph-count {
+  font-weight: normal;
+  opacity: 50%;
+}
+
+.toolbar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 2px 2px;
+  background-color: var(--surface-base-basic-1);
+  border: 1px solid var(--line-base-basic-1);
+  border-top: none;
+  border-radius: 0 0 10px 10px;
+  pointer-events: auto;
+}
+
+/* Outer ears: the card's top rule turns down into the toolbar side on a 10px round. */
+.toolbar::before,
+.toolbar::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  width: calc(var(--r) * 1px + min(1px, var(--r) * 1px));
+  height: calc(var(--r) * 1px + min(1px, var(--r) * 1px));
+  --ear-fill:
+    transparent calc(var(--r) * 1px - 0.5px),
+    var(--line-base-basic-1) calc(var(--r) * 1px - 0.5px),
+    var(--line-base-basic-1) calc(var(--r) * 1px + 0.5px),
+    var(--surface-base-basic-1) calc(var(--r) * 1px + 0.5px);
+}
+
+/* --toolbar-ear-left / --toolbar-ear-right shrink an ear (radius in px). */
+.toolbar::before {
+  --r: var(--toolbar-ear-left, 10);
+  right: 100%;
+  background: radial-gradient(
+    circle calc(var(--r) * 1px + 0.5px) at 0 calc(var(--r) * 1px + 0.5px),
+    var(--ear-fill)
+  );
+}
+
+.toolbar::after {
+  --r: var(--toolbar-ear-right, 10);
+  left: 100%;
+  background: radial-gradient(
+    circle calc(var(--r) * 1px + 0.5px) at 100% calc(var(--r) * 1px + 0.5px),
+    var(--ear-fill)
+  );
+}
+
+.toolbar-group {
+  display: flex;
+  align-items: center;
+  padding: 2px;
+  background-color: var(--surface-base-basic-0);
+  border-radius: 8px;
+}
+
+.toolbar-select {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 5px;
+  border-radius: var(--corner-outer-l);
+  color: var(--icon-base-basic-3);
+  cursor: pointer;
+  user-select: none;
+}
+
+.toolbar-select:hover {
+  color: var(--icon-base-basic-2);
+}
+
+.toolbar-select.selected:not(.multi-tool),
+.multi-tool.selected > .toolbar-select:first-child {
+  background-color: var(--surface-base-basic-2);
+  color: var(--icon-base-basic-2);
+}
+
+.toolbar:hover .toolbar-select.selected:not(.multi-tool),
+.toolbar:hover .multi-tool.selected > .toolbar-select:first-child {
+  background-color: var(--surface-color-lime-basic-2);
+  color: var(--icon-color-lime-basic-1);
+}
+
+.toolbar-icon {
+  display: block;
+  width: 18px;
+  height: 18px;
+}
+
+.toolbar-icon > svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+/* Multi-tool: shows its current tool; holding it drops the others below. */
+.toolbar-select.multi-tool {
+  position: relative;
+  display: grid;
+  grid-auto-rows: 28px;
+  align-content: start;
+  padding: 0;
+  --toolbar-arrow-color: var(--icon-base-basic-3);
+}
+
+.toolbar-select.multi-tool::after {
+  content: "";
+  position: absolute;
+  top: 22.4px;
+  left: 22px;
+  width: 4px;
+  height: 4px;
+  background-color: var(--toolbar-arrow-color);
+  mask: url("/images/arrow-down.svg") center / 4px 4px no-repeat;
+  pointer-events: none;
+}
+
+.multi-tool:has(> .toolbar-select:first-child:hover) {
+  --toolbar-arrow-color: var(--icon-base-basic-2);
+}
+
+.toolbar:hover .multi-tool.selected {
+  --toolbar-arrow-color: var(--icon-color-lime-basic-2);
+}
+
+.multi-tool > .toolbar-select:not(:first-child) {
+  visibility: hidden;
+  background-color: var(--surface-base-basic-0);
+  box-shadow: 0 1px 4px var(--shadow-base-1);
+}
+
+/* Tab pane: a column of tabs at a window edge. Mark it .left or .right; tabs go in .tab-pane-tabs. */
+.tab-pane {
+  display: flex;
+  flex-direction: column;
+  padding: 8px 0 4px;
+  pointer-events: none;
+  user-select: none;
+}
+
+/* Openness 0..1; every open measure derives from it, so only opening is animated. */
+@property --tab-open {
+  syntax: "<number>";
+  inherits: true;
+  initial-value: 0;
+}
+
+.tab-pane-tabs {
+  --tab-open: 0;
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: calc(4px * var(--tab-open));
+  padding: calc(4px * var(--tab-open));
+  padding-left: calc(4px + 8px * var(--tab-open));
+  pointer-events: auto;
+  transition: --tab-open 400ms;
+}
+
+.tab-pane.right > .tab-pane-tabs {
+  padding-left: calc(4px * var(--tab-open));
+  padding-right: calc(4px + 8px * var(--tab-open));
+}
+
+.tab-pane-tabs::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 0 0 0 calc(4px + 4px * var(--tab-open));
+  background-color: color-mix(
+    in srgb,
+    var(--surface-base-basic-0) calc(100% * var(--tab-open)),
+    transparent
+  );
+  box-shadow: inset 0 0 0 1px
+    color-mix(
+      in srgb,
+      var(--line-base-basic-1) calc(100% * var(--tab-open)),
+      transparent
+    );
+  border-radius: 14px;
+}
+
+.tab-pane.right > .tab-pane-tabs::before {
+  inset: 0 calc(4px + 4px * var(--tab-open)) 0 0;
+}
+
+.tab-pane-tabs.open {
+  --tab-open: 1;
+}
+
+.tab-pane-tab {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  width: calc(24px + 36px * var(--tab-open));
+  height: calc(24px + 36px * var(--tab-open));
+  border: 1px solid transparent;
+  border-radius: calc(var(--corner-outer-l) + 4px * var(--tab-open));
+  color: var(--icon-base-basic-3);
+  filter: drop-shadow(
+    0 4px 2px
+      color-mix(in srgb, var(--shadow-base-1) calc(100% * var(--tab-open)), transparent)
+  );
+  cursor: pointer;
+}
+
+.tab-pane-tab > inline-svg {
+  flex: none;
+  display: block;
+  width: calc(14px + 18px * var(--tab-open));
+  height: calc(14px + 18px * var(--tab-open));
+}
+
+.tab-pane-tab > inline-svg > svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.tab-pane-tab-label {
+  flex: none;
+  height: calc(10px * var(--tab-open));
+  overflow: hidden;
+  opacity: var(--tab-open);
+  font: 400 condensed 8px / 10px var(--ui-font-mono);
+  font-feature-settings: "case" 1;
+  letter-spacing: var(--ui-tracking);
+  white-space: nowrap;
+  color: var(--text-base-basic-3);
+}
+
+.tab-pane-tab:hover {
+  color: var(--icon-base-basic-2);
+}
+
+.tab-pane-tab:hover > .tab-pane-tab-label {
+  color: var(--text-base-basic-2);
+}
+
+.tab-pane-tab.selected {
+  gap: calc(2px * var(--tab-open));
+  background-color: color-mix(
+    in srgb,
+    var(--surface-color-lime-basic-2) calc(100% * var(--tab-open)),
+    var(--surface-base-basic-2)
+  );
+  border-color: color-mix(
+    in srgb,
+    transparent calc(100% * var(--tab-open)),
+    var(--line-base-basic-1)
+  );
+  color: color-mix(
+    in srgb,
+    var(--icon-color-lime-basic-2) calc(100% * var(--tab-open)),
+    var(--icon-base-basic-3)
+  );
+  filter: none;
+}
+
+.tab-pane-tab.selected > .tab-pane-tab-label {
+  color: var(--text-color-lime-basic-2);
+}
+
+.canvas-corner {
+  position: absolute;
+  z-index: 1;
+  display: flex;
+  align-items: flex-start;
+  gap: 4px;
+  padding: 12px;
+  pointer-events: auto;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.canvas-corner[hidden] {
+  display: none;
+}
+
+.canvas-corner.top-left {
+  top: 0;
+  left: 0;
+}
+
+.canvas-corner.top-right {
+  top: 0;
+  right: 0;
+}
+
+.canvas-corner.bottom-right {
+  right: 0;
+  bottom: 0;
+}
+
+.canvas-corner.bottom-left {
+  left: 0;
+  bottom: 0;
+}
+
+.settings-card-heading.menu-heading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: -4px -4px 3px;
+  padding: 10px 16px 10px 8px;
+  cursor: pointer;
+}
+
+.settings-card-heading.menu-heading.checked {
+  color: var(--text-base-basic-2);
+}
+
+.canvas-card {
+  overflow: hidden;
+  background-color: #fff;
+  border: var(--hairline) solid var(--line-base-basic-1);
+  border-radius: 14px;
+}
+
+.card:has(> .card-heading, > .card-heading-row) {
+  padding-top: 12px;
+}
+
+.card-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.card-section > .card-subheading:first-child,
+.card-section > :first-child:has(> .card-subheading) {
+  margin-bottom: -4px;
+}
+
+.card > ui-accordion + ui-accordion {
+  margin-top: -10px;
+}
+
+.section-label {
+  font: var(--ui-text-heading-h5);
+  letter-spacing: var(--ui-tracking);
+  color: var(--text-base-basic-3);
+  white-space: nowrap;
+}
+
+.dot-separator {
+  flex: none;
+  width: 3px;
+  height: 3px;
+  border-radius: 50%;
+  background: var(--text-base-basic-4);
+}
+
+/* Boxes the drawn bars cannot reach (text areas, closed shadow roots) get a thin native bar. */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--line-base-basic-2) transparent;
+}
+
+/* Drawn scrollbars: native bars hidden, each bar is a rail beside the box. `reveal` shows a rail only after the pointer rests on it. */
+.drawn-scrollbars {
+  scrollbar-width: none;
+}
+
+.drawn-scrollbars::-webkit-scrollbar {
+  display: none;
+}
+
+.scrollbar-rail {
+  position: absolute;
+  z-index: 3;
+  display: flex;
+  box-sizing: border-box;
+}
+
+.scrollbar-rail[hidden] {
+  display: none;
+}
+
+.scrollbar-rail.vertical {
+  flex-direction: column;
+  width: 8px;
+}
+
+.scrollbar-rail.horizontal {
+  flex-direction: row;
+  height: 8px;
+}
+
+.scrollbar-rail.horizontal.reserved {
+  height: 16px;
+}
+
+.scrollbar-track {
+  position: relative;
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+}
+
+.scrollbar-thumb {
+  position: absolute;
+  border-radius: 1px;
+  background-color: var(--line-base-basic-2);
+}
+
+.scrollbar-rail.vertical .scrollbar-thumb {
+  left: 3px;
+  width: 2px;
+}
+
+.scrollbar-rail.horizontal .scrollbar-thumb {
+  top: calc(50% - 1px);
+  height: 2px;
+}
+
+.scrollbar-arrow {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  align-self: center;
+  background-color: var(--line-base-basic-2);
+  mask: url("/images/arrow-down.svg") center / 4px 4px no-repeat;
+}
+
+.scrollbar-rail.vertical .scrollbar-arrow.back {
+  transform: rotate(180deg);
+}
+
+.scrollbar-rail.horizontal .scrollbar-arrow.back {
+  transform: rotate(90deg);
+}
+
+.scrollbar-rail.horizontal .scrollbar-arrow.forward {
+  transform: rotate(-90deg);
+}
+
+/* Hit areas extend past the drawn bar, as overlay scrollbars do. */
+.scrollbar-thumb::before,
+.scrollbar-arrow::before {
+  content: "";
+  position: absolute;
+}
+
+.scrollbar-arrow {
+  position: relative;
+}
+
+.scrollbar-rail.vertical .scrollbar-thumb::before {
+  inset: -4px -3px -4px -7px;
+}
+
+.scrollbar-rail.horizontal .scrollbar-thumb::before {
+  inset: -7px -4px -3px -4px;
+}
+
+.scrollbar-rail.vertical .scrollbar-arrow::before {
+  inset: -2px 0 -2px -4px;
+}
+
+.scrollbar-rail.horizontal .scrollbar-arrow::before {
+  inset: -4px -2px 0 -2px;
+}
+
+.scrollbar-thumb:hover,
+.scrollbar-thumb.dragging,
+.scrollbar-arrow:hover {
+  background-color: var(--line-base-basic-4);
+}
+
+.scrollbar-rail.reveal:not(.shown) > * {
+  visibility: hidden;
+}
+
+.button-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.control-group {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+  flex: 1 1 0;
+  min-width: min-content;
+}
+
+.control-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+}
+
+.control-group > multi-select-dropdown {
+  contain: inline-size;
+}
+
+.control-row > :not(.control-group) {
+  flex: none;
+}
+
+.control-row > :first-child + * {
+  margin-left: auto;
+}
+
+.static-table {
+  width: 100%;
+  border: 1px solid var(--line-base-basic-1);
+  border-radius: 6px;
+  border-spacing: 0;
+  font: var(--ui-text-label-xs);
+  letter-spacing: var(--ui-tracking);
+  font-feature-settings: "case" 1;
+  color: var(--text-base-basic-2);
+}
+
+.static-table td,
+.static-table th {
+  height: 24px;
+  padding: 0 8px;
+  text-align: left;
+  font: inherit;
+  white-space: nowrap;
+}
+
+.static-table th {
+  font: var(--ui-text-table-heading);
+  letter-spacing: var(--ui-tracking-table-heading);
+  text-transform: uppercase;
+  color: var(--text-base-basic-3);
+}
+
+.static-table tr:not(:last-child) > * {
+  border-bottom: 1px solid var(--line-base-basic-1);
+}
+
+/* Each label sits above its buttons: column flow, two cells per column. */
+.selection-row-group {
+  display: grid;
+  grid-auto-flow: column;
+  grid-template-rows: auto auto;
+  justify-content: start;
+  align-items: center;
+  gap: 0.25em 1.5em;
+}
+
+.selection-row-group.spread {
+  justify-content: space-between;
+  column-gap: 0.5em;
+}
+
+.selection-row-group-label {
+  white-space: nowrap;
+}
+
+.selection-row-group-icons {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.selection-row-group-icons input[type="number"] {
+  width: 3.5em;
+}
+
+/* Tray: a plate holding the buttons; the 1px gaps show as dividers. */
+.selection-row-group-icons.tray {
+  justify-self: start;
+  gap: 1px;
+  padding: 0;
+  border-radius: var(--corner-outer-l);
+  background: var(--line-base-basic-2);
+}
+
+.selection-row-group-icons.tray:has(icon-button[disabled]):not(
+    :has(icon-button:not([disabled]))
+  ) {
+  background: var(--line-base-basic-1);
+}
+
+/* Each icon-button is a segment: host is the outer face, its shadow root the inner container. */
+.selection-row-group-icons.tray icon-button {
+  box-sizing: border-box;
+  flex: 1 1 0;
+  min-width: 0;
+  width: auto;
+  height: var(--height-l);
+  padding: 2px 1px;
+  background: var(--surface-base-basic-2);
+  /* Longhands: an unresolvable var() in a shorthand would drop the whole border. */
+  border-style: solid;
+  border-width: 0 0 1px;
+  border-color: var(--line-base-basic-2);
+  --icon-button-icon-size: 16px;
+  --icon-button-inner-fill: var(--surface-base-basic-2);
+  --icon-button-inner-border: transparent;
+  --icon-button-inner-radius: var(--corner-inner-l);
+  --icon-button-inner-padding: 3px 4px;
+  --icon-button-inner-hover-fill: var(--surface-base-basic-2);
+  --icon-button-inner-hover-border: transparent;
+  --icon-button-inner-press-fill: var(--surface-base-basic-2);
+  --icon-button-inner-press-border: transparent;
+  --icon-button-on-background-color: transparent;
+  --icon-button-icon-press-color: var(--icon-base-basic-2);
+  --icon-button-icon-active-color: var(--icon-base-basic-2);
+  --icon-button-icon-active-hover-color: var(--icon-base-basic-2);
+}
+
+.selection-row-group-icons.tray icon-button:first-child {
+  border-radius: var(--corner-outer-l) 0 0 var(--corner-outer-l);
+  --icon-button-inner-radius: 4px var(--corner-inner-l) var(--corner-inner-l) 4px;
+}
+
+.selection-row-group-icons.tray icon-button:last-child {
+  border-radius: 0 var(--corner-outer-l) var(--corner-outer-l) 0;
+  --icon-button-inner-radius: var(--corner-inner-l) 4px 4px var(--corner-inner-l);
+}
+
+.selection-row-group-icons.tray icon-button:hover {
+  background: var(--surface-base-basic-0);
+  border-color: var(--line-base-basic-2);
+  border-width: 1px 0;
+  --icon-button-inner-padding: 4px;
+}
+
+.selection-row-group-icons.tray icon-button:active,
+.selection-row-group-icons.tray icon-button[on] {
+  /* The side line replaces the 1px side padding, so the segment keeps its width when pressed. */
+  padding: 2px 0 0;
+  border-width: 1px 1px 0;
+  --icon-button-inner-padding: 2px 4px;
+}
+
+.selection-row-group-icons.tray icon-button:active {
+  background: var(--surface-base-basic-0);
+  border-color: var(--line-base-basic-2);
+}
+
+.selection-row-group-icons.tray icon-button[on] {
+  background: var(--surface-base-basic-2);
+  border-color: var(--line-base-basic-2);
+  --icon-button-inner-fill: transparent;
+}
+
+.selection-row-group-icons.tray icon-button:first-child:is(:active, [on]) {
+  border-right-width: 0;
+  padding-right: 1px;
+}
+
+.selection-row-group-icons.tray icon-button:last-child:is(:active, [on]) {
+  border-left-width: 0;
+  padding-left: 1px;
+}
+
+.selection-row-group-icons.tray icon-button[disabled] {
+  padding: 2px 1px;
+  background: var(--surface-base-basic-1);
+  border-color: var(--line-base-basic-1);
+  border-width: 0 0 1px;
+  --icon-button-inner-fill: var(--surface-base-basic-1);
+  --icon-button-inner-padding: 4px;
+}
+
+.selection-row-group-icons.tray overflow-button,
+.selection-row-group-icons.tray overflow-popover {
+  box-sizing: border-box;
+  height: 24px;
+  display: flex;
+  align-items: center;
+  padding: 0 0.15em;
+  border-left: 1px solid #0002;
+}
+
+.selection-row-group-icons.tray segmented-control {
+  --segmented-control-tray-color: transparent;
+  --segmented-control-border-color: transparent;
+  --segmented-control-tray-padding: 0;
+  --segmented-control-button-height: 100%;
+}
+
+.selection-row-group-icons.latches {
+  justify-self: stretch;
+  width: 100%;
+}
+
+.selection-row-group-icons.latches latch-button {
+  flex: 1 1 0;
+  min-width: 0;
+  height: 24px;
+}
+
+.row-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-bottom: 4px;
+}
+
+.row-group > .selection-row-group-label {
+  font: var(--ui-text-heading-h5);
+  letter-spacing: var(--ui-tracking);
+  color: var(--shared-label);
+}
+
+.row-pair {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 8px;
+}
+
+.row-pair > .row-group {
+  padding-bottom: 0;
+}
+
+.row-pair .tray {
+  justify-self: stretch;
+}
+
+.ui-form-label {
+  font: var(--ui-text-heading-h5);
+  letter-spacing: var(--ui-tracking);
+}
+
+.ui-form-value,
+.ui-form-full-width {
+  font: var(--ui-text-label-s);
+  letter-spacing: var(--ui-tracking);
+  font-family: var(--ui-font-old);
+}
+
+.ui-form-label.checkbox,
+.ui-form-value.checkbox {
+  font: var(--ui-text-label-xs);
+  letter-spacing: var(--ui-tracking);
+}

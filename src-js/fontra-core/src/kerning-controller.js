@@ -277,12 +277,49 @@ export class KerningController {
     await this._editGroup(glyphName, groupName.trim(), "groupsSide2");
   }
 
+  // Renames a class: members and every pair, '@name' on the left for side 1 and the right for side 2.
+  async renameGroup(side, oldName, newName) {
+    const groupsProperty = side === "side1" ? "groupsSide1" : "groupsSide2";
+    const oldKey = addGroupPrefix(oldName);
+    const newKey = addGroupPrefix(newName);
+    await this.fontController.performEdit(
+      "Rename Class",
+      "kerning",
+      (root) => {
+        const kerningTable = root.kerning[this.kernTag];
+        const groups = kerningTable[groupsProperty];
+        assert(groups?.[oldName] && !groups[newName]);
+        groups[newName] = groups[oldName];
+        delete groups[oldName];
+        const values = kerningTable.values;
+        if (side === "side1") {
+          if (values[oldKey]) {
+            values[newKey] = values[oldKey];
+            delete values[oldKey];
+          }
+        } else {
+          for (const left of Object.keys(values)) {
+            if (values[left][oldKey]) {
+              values[left][newKey] = values[left][oldKey];
+              delete values[left][oldKey];
+            }
+          }
+        }
+        this._updatePairGroupMappings();
+      },
+      null
+    );
+    this._pairFunctions = {};
+  }
+
   async _editGroup(glyphName, newGroupName, groupsProperty) {
     const senderID = null;
     await this.fontController.performEdit(
       `edit kerning ${groupsProperty}`,
       "kerning",
       (root) => {
+        // An unkerned font has no table for this tag yet; created as getEditContext does.
+        ensureKerningData(root.kerning, this.kernTag);
         const kerningTable = root.kerning[this.kernTag];
         const groups = kerningTable[groupsProperty];
         assert(groups);
@@ -568,6 +605,8 @@ class KerningEditContext {
     let changes = recordChanges(font, (font) => {
       const values = font.kerning[this.kerningController.kernTag].values;
       for (const { leftName, rightName } of this.pairSelectors) {
+        // Clear the cached pair first: a stale entry can exist with nothing to delete.
+        this.kerningController.clearPairCache(leftName, rightName);
         if (!values[leftName][rightName]) {
           continue;
         }

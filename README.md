@@ -1,233 +1,198 @@
-# Fontra
+# Forkra
 
-![Fontra Icon](https://github.com/fontra/fontra/blob/main/fontra-icon.svg?raw=true)
+![Forkra Icon](forkra-icon.svg)
 
-Fontra is an in-development browser-based font editor. It consists of two main parts:
+**Forkra** is a fork of the [Fontra](https://github.com/fontra/fontra) type design app with expanded feature set and reworked user interface.
 
-- Fontra client — runs in the browser, written in JavaScript
-- Fontra server — runs locally or on a remote machine, written in Python
+---
 
-## Installing Fontra
+## Using the app
 
-### Download and install _Fontra Pak_
+[Forkra Pak](https://github.com/froggo-gfx/forkra-pak) is a Forkra server + client package, that supports both standalone and browser modes.
 
-[Fontra Pak](https://github.com/fontra/fontra-pak) is a Fontra distribution for macOS, Windows and Linux(x86_64). It is a self-contained Fontra server application, which allows you to view and edit fonts in the default browser. You can grab the latest release from [Release section](https://github.com/fontra/fontra-pak/releases) , or more conveniently, directly from [fontra.xyz](https://fontra.xyz).
+### Install from source code
 
-Fontra Pak is also available as [Flatpak](https://github.com/fontra/fontra-flatpak) and other community-supported options like Snap package in amd64.
+- Python 3.11 or higher
+- Node.js 24 or higher
 
-### Install from the source code
+### Setup
 
-#### Requirements
+```bash
+git clone https://github.com/froggo-gfx/forkra.git
+cd forkra
+python -m venv venv --prompt=forkra
+venv\Scripts\activate
+pip install --upgrade pip
+pip install -r requirements.txt
+pip install -e .
+```
 
-- Ensure you have **Python >= 3.11** installed, preferably from [python.org](https://www.python.org/downloads/)
+### Run
 
-- Ensure you have **Node.js >= 24** installed, preferably from [nodejs.org](https://nodejs.org/en/download/)
+```bash
+fontra --launch filesystem /path/to/a/folder
+```
 
-#### Setup
+---
 
-- Check out the Fontra repository (the one you are reading this from), cd into the root of the repository
+## New features
 
-- Create a Python venv in the root of the repo:
+### Ribbon Pen
 
-  `python3.11 -m venv venv --prompt=fontra`
+Centerline-based generated geometry similar to LTTR.INK and FontLab expanding stroke with variable width and terminal styles.
+This feature is integrated into standard Fontra pipeline and is quasi-backwards-compatible (generated contours show up in non-supported editor as standard geometry).
 
-  (Replace `python3.11` appropriately if you have a newer version installed.)
+#### Basic Concepts
 
-- Activate venv:
+| Control            | What it does                                                                                                                                                                                                           |
+| ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Centerline         | Master geometry on the basis of which contours are generated                                                                                                                                                           |
+| Generated contours | Expand on the centerline with handles' angle fixed by the master geometry angle.<br>Generated on-curves can be shifted or interpolated along the tangent line.<br>Handle length can be adjusted with persistent delta. |
+| Width control      | Available via panel input or in-canvas control                                                                                                                                                                         |
+| Generation side    | By default, Ribbon Pen is set up with a single-sided mode but can be switched into true-centerline mode if necessary.<br>Already placed geometry also supports side switch with an option to keep all the shapes.      |
+| Presets            | An editable set of master-wide widths and terminal styles                                                                                                                                                              |
 
-  `source venv/bin/activate`
+**To shift generated on-curves and adjust handles hold Z. To adjust terminal-side handle angles hold Shift+Z**
 
-- Install general dependencies:
+#### Caps
 
-  `pip install --upgrade pip`
+| Cap     | What it does                                                                                                                   |
+| ------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| Flat    | No extension of the centerline                                                                                                 |
+| Rounded | Rounded corners of generated geometry                                                                                          |
+| Sharp   | Can extend or retract into centerline or change the terminal angle                                                             |
+| Ball    | A droplet-like terminal for lowercase serif-style letters                                                                      |
+| Serif   | Serif generator with the fine control of the overall shape.<br>Tries to keep the point count constant regardless of the shape. |
 
-  `pip install -r requirements.txt`
+### Geometry tools
 
-  `pip install -e .`
+_Most applicable for both standard and ribbon geometry_
 
-#### Testing
+| Tool                      | What it does                                                                                                                                                                                                                                    |
+| ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Curvature control         | Drag the control point at the apex of a curve to change the curvature.<br>Ctrl+Shift+Click to balance handles.<br>Alt+drag for free adjust.                                                                                                     |
+| Harmonize                 | Set G2- or G3-continuity on a smooth point                                                                                                                                                                                                      |
+| Curvature-aware transform | C-drag to compress or expand smooth points' handles in the direction of a drag while preserving tensions.<br>X-drag to compress or expand only adjacent curved segments.<br>Alt+C/X-drag to preserve segment aspect ratio (for tangent points). |
+| Normal expansion          | S/D-drag Expand or Compress selected contour in the direction of its normal.<br>For Ribbon: S is compress, D is expand.                                                                                                                         |
+| Anchored width adjust     | A-drag on Ribbon centerline to adjust stem width with generated geometry locked in place                                                                                                                                                        |
+| Balance handles           | Equalize handle tension of a segment                                                                                                                                                                                                            |
+| Slide                     | V-drag to slide a point along the contour with geometry intact                                                                                                                                                                                  |
+| Handle length             | B-drag a handle to keep its angle locked                                                                                                                                                                                                        |
+| Equalize handles          | Alt-drag on the smooth point's handle to equalize the opposite handle length                                                                                                                                                                    |
 
-The following steps are needed if you want to run the automated tests and if you want to contribute:
+### Measure and inspect
 
-- Install dependencies to run the automated tests:
+| Tool                           | What it does                                                                                 |
+| ------------------------------ | -------------------------------------------------------------------------------------------- |
+| Real-time info                 | Hold Q on the hovered point to see its parameters (depends on the point type)                |
+| Segment distance and length    | Hold Q over the segment to see X/Y-distance.<br>Hold Alt+Q to see direct distance and angle. |
+| Distance from geometry         | Hold Q/Alt+Q over the object with geometry selected                                          |
+| Markers, dimensions and rulers | Persistent measurements tool with the dedicated panel                                        |
+| SpeedPunk                      | Draws a curvature comb over curved segments                                                  |
+| Split-screen                   | Separate an editor window into two independent panes                                         |
 
-  `pip install -r requirements-dev.txt`
+### Grid and snapping
 
-- Install `pre-commit` to run formatters and linters:
+#### Coarse grid
 
-  `pre-commit install --install-hooks`
+Coarse grid for faster blockouts. Hold ctrl to snap to grid.
 
-- To verify if everything is working correctly, run both test suites:
+#### Snapping and smart guides
 
-  `pytest`
+Snapping to metrics, guides, points and segments. T snaps to curve extensions only, and Y snaps to diagonals only
 
-  `npm test`
+### Spacing and kerning
 
-#### Running
+#### Letterspacer
 
-- Start the fontra server with a path to a folder containing fonts (.designspace, .ufo, .ttf or .otf), using the `filesystem` subcommand:
+Port of the [HT-Letterspacer](https://github.com/huertatipografica/HTLetterspacer) V1 with bulk apply option.
+Feature is placed in Metrics panel and can be turned off.
 
-  `fontra --launch filesystem /path/to/a/folder`
+#### Sidebearing metric variables
 
-- The default browser will then navigate to:
+Persistent variables across all masters with an override option and expression support.
+Type =n into the sidebearing input to set up a variable, =n! for the opposite side value.
+Stale value refresh is manual.
 
-  `http://localhost:8000/`
+#### Kerning view
 
-- To use Fontra with .rcjk data on disk, or to connect to a remote rcjk server, install the [`fontra-rcjk`](https://github.com/fontra/fontra-rcjk) plugin package. Then you can start it with a robocjk server hostname, using the `rcjk` subcommand provided by the `fontra-rcjk` plugin:
+A workspace for spacing and kerning with a port of [Halfkern](https://github.com/behdad/halfkern) as an attempt at autokerning.
+For manual kerning the view has a kerning table and classes pane.
 
-  `fontra --launch rcjk some-robocjk-server.some-domain.com`
+### Composition and mark preview
 
-- To use Fontra in development mode, add `--dev` to the command line:
+Auto-compose for individual glyphs and in bulk mode. Mark cloud for quick preview.
 
-  `fontra --dev --launch filesystem /path/to/a/folder`
+---
 
-With this option in place, a separate process will be spawned which watches for any changes made to the Javascript files, and automatically bundles these into the client directory on save. Additionally, in developer mode, Javascript errors report a more human-readable traceback.
+## Keyboard reference
 
-## Roadmap
+All keys can be changed in Application settings › Shortcuts.
 
-The following list of features is not complete, but gives you a rough idea of where we are now, and where we are headed. A green checkmark means: “This feature has been implemented”.
+### Hold during a drag
 
-### Input / Output
+| Key          | Where                                    | Action                                                   |
+| ------------ | ---------------------------------------- | -------------------------------------------------------- |
+| Z            | Ribbon edge point                        | Slide the edge point along its tangent, with its handles |
+| Z + Alt      | Ribbon edge point                        | Interpolatethe edge point                                |
+| Shift+Z      | Generated handle at a corner or terminal | Change the angle                                         |
+| D            | Ribbon                                   | Normal expand                                            |
+| S            | Ribbon                                   | Normal compress                                          |
+| D or S       | Basic contour                            | Expand or compress along the normal                      |
+| A            | Dobule-sided ribbon                      | Change distribution                                      |
+| A            | Single-sided ribbon                      | Anchored width adjust                                    |
+| X            | Any curve                                | Keep curve tension                                       |
+| C            | Any curve                                | Stretch curves                                           |
+| Alt + X or C | Any curve                                | Keep the curve proportions                               |
+| V            | Any on-curve point                       | Slide along contour                                      |
+| B            | Handle                                   | Change handle length with fixed angle                    |
+| Alt          | Handle at a smooth point                 | Equalize the opposite handle length                      |
+| Ctrl         | Any drag                                 | Snap to the coarse grid                                  |
+| T            | Any drag                                 | Snap to curve extensions only                            |
+| Y            | Any drag                                 | Snap to diagonals only                                   |
 
-- Read .designspace ✅
-- Write .designspace ✅
-- Respond to external .designspace changes (automatic reload) ✅
-- Read .ufo ✅
-- Write .ufo ✅
-- Respond to external .ufo changes (automatic reload) ✅
-- Read .ttf + variable .ttf ✅
-- Read .otf + variable .otf ✅
-- Read .ttx ✅
-- Direct edit/Write .ttf/.otf + variable .ttf/.otf (For “hot fixes”. Currently not planned, will still require export step.)
-- Write .ttf/.otf + variable .ttf/.otf ✅ (Via “export as” in Fontra Pak)
-- Respond to external .ttf and .otf changes (automatic reload) ✅
-- Respond to external .fontra, .glyphs and .glyphspackage changes (automatic reload) ✅
-- Read .glyphs and .glyphspackage ✅ (Via [fontra-glyphs](https://github.com/fontra/fontra-glyphs))
-- Write .glyphs and .glyphspackage ✅ (partial, via [fontra-glyphs](https://github.com/fontra/fontra-glyphs))
-
-### Text viewing / editing
-
-- Basic live text entry, including `/glyphname` notation ✅
-- Multi-line text ✅
-- Basic glyph selection (pick glyph from list) ✅
-- Basic designspace navigation (via axis sliders) ✅
-- Show live interpolation ✅
-- Hand tool for scrolling ✅
-- Scroll with gestures ✅
-- Zoom with gestures ✅
-- Zoom with short-cuts ✅
-- Advanced character / glyph search
-- Display kerning ✅
-- Apply proper text shaping ✅
-- Support right-to-left text layout ✅
-- Support vertical top-to-bottom text layout
-- Apply OpenType features ✅
-- Emulate mark-to-base, mark-to-mark, mark-to-ligature and cursive positioning ✅
-- Full screen mode ✅
-- Enter “edit mode” for glyph by double-clicking on a glyph in the text ✅
-
-### Glyph editing
-
-- Basic outline editing (move points) ✅
-- Basic pen tool (draw points) ✅
-- Edit (variable) component parameters ✅
-- Decompose (variable) component ✅
-- First-class support for quadratic curves ✅
-- Multi-level undo/redo, per glyph ✅
-- Interactive sidebearing editing
-- Numeric sidebearing editing ✅
-- Numeric advance width editing ✅
-- Pen tool for quadratic curves ✅ (experimental)
-- Decent outline editing (adding/removing points, removing contours) ✅ (with caveats)
-- Select segments ✅
-- Advanced outline editing: edit segments
-- Connecting open paths ✅
-- Show point coordinates and component origins numerically ✅
-- Knife tool ✅
-- Shape tool ✅
-- Measure tool ✅
-- Copy / paste ✅
-- Create new glyphs ✅
-- Delete glyphs ✅
-- Add / remove (variable) components ✅
-- Anchors ✅
-- Guidelines (local, glyph level) ✅
-- Guidelines (global, font level)
-- View background layers ✅
-- Background image for tracing / reference ✅
-- Edit local variation axes ✅
-- Edit local sources/layers ✅
-- Built-in support for Non-Linear Interpolation
-- Remove overlap and other path operators (subtract, intersect, exclude) ✅
-- Transformation panel ✅
-
-### Font-level viewing / editing
-
-- Create new font project ✅ (Fontra Pak)
-- Cell-based font overview ✅
-- List-based font overview
-- Edit font meta data (“font info”) ✅
-- Edit kerning ✅
-- Edit OpenType features ✅
-- Edit variation axes ✅
-- Visualize and edit variation axis mapping (avar) ✅
-- Visualize and edit cross-axis variation axis mapping (avar-2) ✅
-- Visualize and edit status field definitions ✅
-
-### Multiple windows
-
-- Propagate changes across multiple windows in real time ✅
-- Browser URL encodes most view settings ✅
-
-### Deployment
-
-- Basic standalone desktop application for macOS, Windows and Linux ✅ (Via [Fontra Pak](https://github.com/fontra/fontra-pak))
-- Basic multi-user server deployment with database storage ✅ (Via [fontra-rcjk](https://github.com/fontra/fontra-rcjk), [django-robo-cjk](https://github.com/fontra/django-robo-cjk), behind [NGINX](https://www.nginx.com/))
-- Research GitHub REST API: can Fontra be a GitHub gateway in a practical way?
-- Research database solutions for server-based font storage
-- Desktop app with integrated browser and auto-update feature (made with Electron or similar)
-
-### Scripting
-
-- A Python scripting library that talks directly to the Fontra server
-- JS scripting for in-browser automation
-- Python scripting for in-browser automation via WASM/PyOdide
-- Add various plug-in APIs, for example:
-  - Visualization layer plug-ins for the glyph editor
-  - Tool plug-ins
-
-### Export
-
-- FontMake integration (in Fontra Pak) ✅
-- `fontc` integration
-- Incremental compilation using `fontc`
-- Experimental [`glyf1`](https://github.com/harfbuzz/boring-expansion-spec/blob/main/glyf1-varComposites.md) export ✅ (Via [fontra-compile](https://github.com/fontra/fontra-compile))
-
-### Collaborative features
-
-- Visualizing the selection of others
-- Add review notes / comments
-- Suggested edits
-
-### Code structure
-
-- Client/server architecture (JavaScript/Python) ✅
-- Local or (networked) remote server ✅
-- Client/server communication via JSON objects over a WebSocket ✅
-- Highly modular:
-  - Pluggable client views ✅
-  - Pluggable read/write storage backends ✅
-  - Client-agnostic and storage-agnostic server centerpiece ✅
-- Asynchronous programming model using async/await ✅
-
-### Future possibilities
-
-- Serverless Fontra
-- Peer-to-peer collaboration
-
-## Translations
-
-We are maintaining various language translations of the UI in a spreadsheet. Please contact us if you'd like to contribute (to) a translation.
-
-- [Translation Documentation](https://docs.google.com/spreadsheets/d/1woTU8dZCHJh7yvdk-N1kgQBUj4Sn3SdRsbKgn6ltJQs/edit?gid=1731105247#gid=1731105247)
-- [Fontra UI Strings spreadsheet](https://docs.google.com/spreadsheets/d/1woTU8dZCHJh7yvdk-N1kgQBUj4Sn3SdRsbKgn6ltJQs/edit?usp=sharing)
+### Curvature controls
+
+| Key                | Action               |
+| ------------------ | -------------------- |
+| Drag               | Change the curvature |
+| Alt + drag         | Free adjust          |
+| Alt+Shift + drag   | Harmonic move        |
+| Ctrl+Shift + click | Balance handles      |
+
+### Hold to measure
+
+| Key   | Action                                             |
+| ----- | -------------------------------------------------- |
+| Q     | Measure under the cursor                           |
+| Alt+Q | Measure point to point (direct distance and angle) |
+
+### Commands
+
+| Key              | Action                |
+| ---------------- | --------------------- |
+| Ctrl+Shift+B     | Harmonize curves (G2) |
+| Ctrl+Shift+Alt+B | Harmonize curves (G3) |
+| F                | Decrease grid spacing |
+| G                | Increase grid spacing |
+| Ctrl+Alt+Shift+L | Split-screen          |
+
+---
+
+## Your font files
+
+Forkra stores its own data in custom data, so other tools ignore it.
+
+| Data                  | Target                                                 | In a compiled font |
+| --------------------- | ------------------------------------------------------ | ------------------ |
+| Ribbon                | `.ribbon (FONTRA_INTERNAL_SECTIONS.RIBBON)`, per layer | No                 |
+| Markers               | `customData`, per layer                                | No                 |
+| Letterspacer settings | `fontra.internal`                                      | No                 |
+| Metrics variables     | `fontra.internal`, per glyph and layer                 | No                 |
+| Kerning junk marks    | `fontra.autokernJunkPairs`                             | No                 |
+| Kerning class colors  | `fontra.autokernClassColors`                           | No                 |
+| Generated contours    | The normal glyph outline                               | Yes                |
+
+---
+
+Full notices: [THIRD-PARTY-NOTICES.md](src/fontra/licenses/THIRD-PARTY-NOTICES.md) · [Authors](AUTHORS.txt) · [Contributors](CONTRIBUTORS.txt)

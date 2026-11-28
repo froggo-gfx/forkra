@@ -1,6 +1,16 @@
+import { LabeledToggle } from "@fontra/web-components/labeled-toggle.js";
 import { MenuBar } from "@fontra/web-components/menu-bar.js";
 import { MenuItemDivider } from "@fontra/web-components/menu-panel.js";
-import { registerActionInfo } from "./actions.js";
+import {
+  canPerformAction,
+  getActionTitle,
+  getShortCutRepresentationFromActionIdentifier,
+  performActionAsync,
+  registerActionCallbacks,
+  registerActionInfo,
+} from "./actions.js";
+import { applicationSettingsController } from "./application-settings.js";
+import { publishDesktopMenus } from "./desktop-menu.js";
 import * as html from "./html-utils.js";
 import { translate } from "./localization.js";
 import {
@@ -9,6 +19,9 @@ import {
   isObjectEmpty,
   readObjectFromURLFragment,
 } from "./utils.ts";
+
+// shortcut: Help links point to upstream Fontra; enable when Forkra has its own docs.
+const SHOW_HELP_MENU = false;
 
 const mapMenuItemKeyToFunction = {
   File: getFileMenuItems,
@@ -19,34 +32,91 @@ const mapMenuItemKeyToFunction = {
 };
 
 export function makeFontraMenuBar(menuItemKeys, viewController) {
-  const menuBarArray = [getFontraMenu()]; // Fontra-Menu at the beginning.
-
-  for (const itemKey of menuItemKeys) {
-    const methodName = `get${itemKey}MenuItems`;
-    const menu = {
-      title: translate(`menubar.${itemKey.toLowerCase()}`),
-      getItems: () => {
-        return viewController[methodName]
-          ? viewController[methodName]()
-          : mapMenuItemKeyToFunction[itemKey](viewController);
-      },
-    };
-    menuBarArray.push(menu);
+  // View links are actions so their shortcuts work in every font view. Pages without a Font menu have no project.
+  if (menuItemKeys.includes("Font")) {
+    registerActionCallbacks("action.open-font-overview", () =>
+      openFontOverview(viewController)
+    );
+    registerActionCallbacks("action.open-kerning", () => openKerning(viewController));
   }
-
-  menuBarArray.push(getHelpMenu()); // Help-Menu at the end.
-  const menuBar = new MenuBar(menuBarArray);
+  const menuBar = new MenuBar([
+    {
+      title: "Fontra",
+      bold: true,
+      getItems: () => getFontraMenus(menuItemKeys, viewController),
+    },
+  ]);
+  const actions = {
+    canPerformAction,
+    getActionTitle,
+    getShortCut: getShortCutRepresentationFromActionIdentifier,
+    performAction: performActionAsync,
+  };
+  if (publishDesktopMenus(getFontraMenus(menuItemKeys, viewController), actions)) {
+    menuBar.hidden = true;
+    // The host's title bar names the project.
+    document.documentElement.classList.add("desktop-hosted");
+  }
   return menuBar;
 }
 
-function getFontraMenu() {
+export function getFontraMenus(menuItemKeys, viewController) {
+  const viewMenus = menuItemKeys
+    .filter((itemKey) => itemKey !== "Font")
+    .map((itemKey) => {
+      const methodName = `get${itemKey}MenuItems`;
+      return {
+        menuKey: itemKey,
+        title: translate(`menubar.${itemKey.toLowerCase()}`),
+        getItems: () => {
+          const items = viewController[methodName]
+            ? viewController[methodName]()
+            : mapMenuItemKeyToFunction[itemKey](viewController);
+          return itemKey === "View"
+            ? [...items, MenuItemDivider, getContrastThemeItem()]
+            : items;
+        },
+      };
+    });
+  const fontLinks = menuItemKeys.includes("Font") ? getFontViewLinks() : [];
+  return [
+    { ...getSettingsMenu(), menuKey: "Settings" },
+    ...(fontLinks.length ? [MenuItemDivider, ...fontLinks] : []),
+    MenuItemDivider,
+    ...viewMenus,
+    ...(SHOW_HELP_MENU ? [getHelpMenu()] : []),
+  ];
+}
+
+// The desktop host cannot render the element; it draws its own toggle from `checked`.
+function getContrastThemeItem() {
+  const settings = applicationSettingsController.model;
+  const title = translate("menubar.view.contrast-theme");
+  const toggle = new LabeledToggle();
+  toggle.label = title;
+  toggle.checked = settings.contrastTheme;
+  toggle.onchange = () => (settings.contrastTheme = toggle.checked);
   return {
-    title: "Fontra",
-    bold: true,
+    title,
+    checked: settings.contrastTheme,
+    callback: () => (settings.contrastTheme = !settings.contrastTheme),
+    element: html.div({ style: "padding: 4px 6px;" }, [toggle]),
+  };
+}
+
+function getFontViewLinks() {
+  return [
+    { actionIdentifier: "action.open-font-overview" },
+    { actionIdentifier: "action.open-kerning" },
+  ];
+}
+
+function getSettingsMenu() {
+  return {
+    title: translate("menubar.settings"),
     getItems: () => {
       const menuItems = [
         "shortcuts",
-        "theme-settings",
         "display-language",
         "clipboard",
         "editor-behavior",
@@ -71,6 +141,7 @@ function getFontraMenu() {
 
 function getHelpMenu() {
   return {
+    menuKey: "Help",
     title: translate("menubar.help"),
     getItems: () => {
       return [
@@ -123,7 +194,7 @@ function getHelpMenu() {
 
 function getFileMenuItems(viewController) {
   let exportFormats =
-    viewController.fontController?.backendInfo.projectManagerFeatures["export-as"] ||
+    viewController.fontController?.backendInfo?.projectManagerFeatures["export-as"] ||
     [];
   if (exportFormats.length > 0) {
     return [
@@ -191,54 +262,77 @@ function getFontMenuItems(viewController) {
     ["cross-axis-mapping.title", "#cross-axis-mapping-panel"],
     ["development-status-definitions.title", "#development-status-definitions-panel"],
   ];
-  return menuItems.map(([title, panelID]) =>
-    title
-      ? {
-          title: translate(title),
-          callback: () => {
-            const url = new URL(window.location);
-            url.hash = "";
-            const openNewTab = !url.pathname.includes("fontinfo") || !panelID;
+  const items = menuItems.map(([title, panelID]) => ({
+    title: translate(title),
+    callback: () => {
+      const url = new URL(window.location);
+      url.pathname = rerouteViewPath(url.pathname, "fontinfo");
+      url.hash = panelID;
+      window.open(
+        url.toString(),
+        window.location.pathname.includes("fontinfo")
+          ? "_self"
+          : `fontra.fontinfo.${viewController.projectIdentifier}`
+      );
+    },
+  }));
 
-            if (!panelID) {
-              const viewInfo = readObjectFromURLFragment();
-              if (viewInfo) {
-                const fontOverviewInfo = {};
-                for (const key of fontOverviewInfoKeys) {
-                  const value = viewInfo[key];
-                  if (value) {
-                    fontOverviewInfo[key] = value;
-                  }
-                }
-                if (!isObjectEmpty(fontOverviewInfo)) {
-                  url.hash = dumpURLFragment(fontOverviewInfo);
-                }
-              }
-              url.pathname = rerouteViewPath(url.pathname, "fontoverview");
-            } else {
-              url.pathname = rerouteViewPath(url.pathname, "fontinfo");
-              url.hash = panelID;
-            }
-
-            window.open(
-              url.toString(),
-              openNewTab
-                ? `fontra.${panelID ? "fontinfo" : "fontoverview"}.${
-                    viewController.projectIdentifier
-                  }`
-                : "_self"
-            );
-          },
-        }
-      : MenuItemDivider
+  items.push(
+    MenuItemDivider,
+    { actionIdentifier: "action.open-font-overview" },
+    { actionIdentifier: "action.open-kerning" }
   );
+
+  items.push({
+    title: translate("components.title"),
+    callback: () => {
+      const url = new URL(window.location);
+      url.hash = "";
+      url.pathname = rerouteViewPath(url.pathname, "components");
+      window.open(
+        url.toString(),
+        `fontra.components.${viewController.projectIdentifier}`
+      );
+    },
+  });
+
+  return items;
+}
+
+function openFontOverview(viewController) {
+  const url = new URL(window.location);
+  url.hash = "";
+  const viewInfo = readObjectFromURLFragment();
+  if (viewInfo) {
+    const fontOverviewInfo = {};
+    for (const key of fontOverviewInfoKeys) {
+      if (viewInfo[key]) {
+        fontOverviewInfo[key] = viewInfo[key];
+      }
+    }
+    if (!isObjectEmpty(fontOverviewInfo)) {
+      url.hash = dumpURLFragment(fontOverviewInfo);
+    }
+  }
+  url.pathname = rerouteViewPath(url.pathname, "fontoverview");
+  window.open(
+    url.toString(),
+    `fontra.fontoverview.${viewController.projectIdentifier}`
+  );
+}
+
+function openKerning(viewController) {
+  const url = new URL(window.location);
+  url.hash = "";
+  url.pathname = rerouteViewPath(url.pathname, "kerning");
+  window.open(url.toString(), `fontra.kerning.${viewController.projectIdentifier}`);
 }
 
 function getGlyphMenuItems() {
   return [];
 }
 
-function rerouteViewPath(path, targetView) {
+export function rerouteViewPath(path, targetView) {
   return targetView + ".html";
 }
 
@@ -295,6 +389,12 @@ function rerouteViewPath(path, targetView) {
     ],
   });
 
+  // No default shortcut: a build writes several glyphs.
+  registerActionInfo("action.build-glyph", {
+    topic,
+    defaultShortCuts: [],
+  });
+
   registerActionInfo("action.select-all", {
     topic,
     defaultShortCuts: [{ baseKey: "a", commandKey: true }],
@@ -331,5 +431,21 @@ function rerouteViewPath(path, targetView) {
     titleKey: "zoom-fit-selection",
     defaultShortCuts: [{ baseKey: "0", commandKey: true }],
     allowGlobalOverride: true,
+  });
+
+  registerActionInfo("action.open-font-overview", {
+    topic,
+    titleKey: "font-overview.title",
+    defaultShortCuts: [
+      { baseKey: "o", commandKey: true, altKey: true, shiftKey: true },
+    ],
+  });
+
+  registerActionInfo("action.open-kerning", {
+    topic,
+    titleKey: "kerning.title",
+    defaultShortCuts: [
+      { baseKey: "k", commandKey: true, altKey: true, shiftKey: true },
+    ],
   });
 }

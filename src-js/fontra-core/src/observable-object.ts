@@ -1,3 +1,4 @@
+import { setDesktopPreference } from "./desktop-settings.js";
 import { assert, chain } from "./utils.ts";
 
 export const controllerKey = Symbol("controller-key");
@@ -229,9 +230,13 @@ function synchronizeWithLocalStorage<T extends {}>(
   prefix = "",
   readItemsFromLocalStorage = false
 ) {
+  // Marks values read from storage so they are not written back.
+  const fromStorage = {};
+
   const mapKeyToObject: Record<string, string> = {};
   const mapKeyToStorage: Record<string, string> = {};
   const stringKeys: Record<string, boolean> = {};
+  const mapKeyToDefault: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(controller.model)) {
     // @ts-ignore
     //
@@ -275,6 +280,7 @@ function synchronizeWithLocalStorage<T extends {}>(
     mapKeyToObject[storageKey] = key;
     mapKeyToStorage[key] = storageKey;
     stringKeys[key] = typeof value === "string";
+    mapKeyToDefault[key] = value;
     const storedValue = localStorage.getItem(storageKey);
     if (storedValue !== null) {
       setItemOnObject(key, storedValue);
@@ -284,7 +290,7 @@ function synchronizeWithLocalStorage<T extends {}>(
   }
 
   function setItemOnObject<K extends keyof T & string>(key: K, value: string) {
-    controller.model[key] = stringKeys[key] ? value : JSON.parse(value);
+    controller.setItem(key, stringKeys[key] ? value : JSON.parse(value), fromStorage);
   }
 
   function setItemOnStorage<K extends keyof T & string>(key: K, value: T[K]) {
@@ -292,33 +298,37 @@ function synchronizeWithLocalStorage<T extends {}>(
       stringKeys[key] && typeof value === "string" ? value : JSON.stringify(value);
     const storageKey = mapKeyToStorage[key];
     if (localStorage.getItem(storageKey) !== valueAsString) {
-      localStorage.setItem(storageKey, valueAsString);
+      setDesktopPreference(storageKey, valueAsString);
     }
   }
 
   controller.addListener((event) => {
-    if (event.key in mapKeyToStorage) {
+    if (event.key in mapKeyToStorage && event.senderInfo !== fromStorage) {
       // @ts-ignore
       //
       // TypeScript isn't smart enough to figure out that the above check
       // of presence of the key in `mapKeyToStorage` implies that it is
       // necessarily a string and a keyof T.
-      setItemOnStorage(event.key, event.newValue);
+      // Use the current model value: listeners run later and the event may be stale.
+      setItemOnStorage(event.key, controller.model[event.key]);
     }
   });
 
   window.addEventListener("storage", (event) => {
     if (event.key !== null && event.key in mapKeyToObject) {
-      // @ts-ignore
-      //
-      // TypeScript isn't smart enough to figure out that the above check
-      // of presence of the key in `mapKeyToStorage` implies that it is
-      // necessarily a string and a keyof T.
-      //
-      // Get the new value from localStorage itself rather than from event.newValue,
-      // as we can receive stale newEvent values if a value changes somewhat rapidly.
-      // This in turn causes a nasty feedback loop (in Firefox only it seems)
-      setItemOnObject(mapKeyToObject[event.key], localStorage.getItem(event.key));
+      const key = mapKeyToObject[event.key];
+      if (event.newValue === null) {
+        // A deleted key resets to the registered default instead of storing null.
+        // @ts-ignore see the comment above about T's arbitrary string keys.
+        controller.model[key] = mapKeyToDefault[key];
+      } else {
+        // @ts-ignore
+        //
+        // TypeScript cannot see that the presence check above makes the key a string keyof T.
+        //
+        // Read localStorage, not event.newValue: fast changes can arrive stale and loop (Firefox).
+        setItemOnObject(key, localStorage.getItem(event.key));
+      }
     }
   });
 

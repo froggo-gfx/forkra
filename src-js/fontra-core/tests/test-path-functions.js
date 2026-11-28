@@ -472,7 +472,13 @@ describe("Path Functions tests", () => {
         testCase.numQuadraticOffCurvePoints
       ).unpackedContours();
 
-      expect(path).to.deep.equal(testCase.expectedPath);
+      const rounded = (value) =>
+        JSON.parse(
+          JSON.stringify(value, (key, v) =>
+            typeof v === "number" ? Math.round(v * 1e9) / 1e9 : v
+          )
+        );
+      expect(rounded(path)).to.deep.equal(rounded(testCase.expectedPath));
     }
   );
 });

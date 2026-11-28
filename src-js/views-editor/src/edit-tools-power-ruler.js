@@ -1,13 +1,35 @@
-import { translate } from "@fontra/core/localization.js";
-import { range, round, throttleCalls } from "@fontra/core/utils.ts";
+import { measureRuler } from "@fontra/core/marker-measure.js";
+import { aimedDirection, getMarkers, markerKind } from "@fontra/core/marker-model.js";
+import { parseSelection } from "@fontra/core/utils.ts";
+import { BaseTool, shouldInitiateDrag } from "./edit-tools-base.js";
+import {
+  deleteMarkers,
+  handleMarkerDrag,
+  markerRulerGizmoKey,
+  placeMarker,
+  rulerPlacement,
+} from "./marker-editing.js";
+import { drawGizmo } from "./gizmo.js";
+import {
+  MARKER_LABEL_COLORS,
+  LABEL_COLORS_DARK_MODE,
+  LABEL_SCREEN_PARAMETERS,
+  drawLabel,
+} from "@fontra/core/canvas-labels.js";
 import * as vector from "@fontra/core/vector.js";
-import { constrainHorVerDiag } from "./edit-behavior.js";
-import { BaseTool } from "./edit-tools-base.js";
+import {
+  MARKER_HOVER_COLORS,
+  eachMarker,
+  hoverParameters,
+  traceTriangle,
+} from "./visualization-layer-markers.js";
 import {
   glyphSelector,
   registerVisualizationLayerDefinition,
   strokeLine,
 } from "./visualization-layer-definitions.js";
+
+// A ruler measures every black and white span its line crosses. A click places it square to the nearest outline; it follows the cursor while held.
 
 let thePowerRulerTool; // singleton
 
@@ -20,242 +42,118 @@ registerVisualizationLayerDefinition({
   userSwitchable: true,
   defaultOn: true,
   zIndex: 600,
-  screenParameters: { strokeWidth: 1, fontSize: 12, intersectionRadius: 4 },
+  screenParameters: {
+    strokeWidth: 1,
+    intersectionRadius: 4,
+    gripRadius: 4,
+    hoverRingGap: 3,
+    gizmoSize: 7,
+    pixel: 1,
+    ...LABEL_SCREEN_PARAMETERS,
+  },
   colors: {
-    strokeColor: "#0004",
-    insideBlobColor: "#FFFB",
-    insideTextColor: "#000B",
-    outsideBlobColor: "#000B",
-    outsideTextColor: "#FFFB",
-    intersectionColor: "#F085",
+    strokeColor: "var(--editor-marker-rest-ruler)",
+    ...MARKER_LABEL_COLORS,
+    ...MARKER_HOVER_COLORS,
+    intersectionColor: "var(--editor-marker-rest-ruler)",
+    gizmoRestColor: "var(--editor-glyph-basic-node-gizmo-rest)",
+    gripColor: "var(--editor-marker-rest-ruler)",
+    selectedGripColor: "var(--editor-marker-rest-plaque-inverted)",
+    gizmoHaloColor: "var(--editor-marker-gizmo-halo)",
   },
   colorsDarkMode: {
     strokeColor: "#FFF6",
-    insideBlobColor: "#444B",
-    insideTextColor: "#FFFB",
-    outsideBlobColor: "#FFFB",
-    outsideTextColor: "#444B",
+    ...LABEL_COLORS_DARK_MODE,
     intersectionColor: "#F696",
+    gripColor: "#6BFD",
+    selectedGripColor: "#9EFF",
   },
   draw: ({ context, positionedGlyph, parameters, model, controller }) =>
     thePowerRulerTool?.draw(context, positionedGlyph, parameters, model, controller),
 });
 
+// Side bearings plus the outline; with the CJK frame on, its four sides.
+export function rulerExtraLines(editor, glyphController) {
+  const extraLines = [];
+  let doTopAndBottom = false;
+  let left, right, top, bottom;
+  if (editor.visualizationLayersSettings.model["fontra.cjk.design.frame"]) {
+    doTopAndBottom = true;
+    const { frameBottomLeft, frameHeight } =
+      editor.cjkDesignFrame.cjkDesignFrameParameters;
+    left = frameBottomLeft.x;
+    right = glyphController.xAdvance - frameBottomLeft.x;
+    bottom = frameBottomLeft.y;
+    top = bottom + frameHeight;
+  } else {
+    left = 0;
+    right = glyphController.xAdvance;
+    top = editor.fontController.unitsPerEm;
+    bottom = -editor.fontController.unitsPerEm;
+  }
+
+  for (const x of [left, right]) {
+    extraLines.push({ p1: { x: x, y: bottom }, p2: { x: x, y: top } });
+  }
+
+  if (doTopAndBottom) {
+    for (const y of [bottom, top]) {
+      extraLines.push({ p1: { x: left, y: y }, p2: { x: right, y: y } });
+    }
+  }
+  return extraLines;
+}
+
+// Also used by the pointer and marker tools.
+export function rulerExtraLinesFor(editor, sceneController) {
+  const positionedGlyph = sceneController.sceneModel.getSelectedPositionedGlyph();
+  return positionedGlyph ? rulerExtraLines(editor, positionedGlyph.glyph) : undefined;
+}
+
 export class PowerRulerTool extends BaseTool {
-  iconPath = "/images/ruler.svg";
+  iconPath = "tool-ruler";
   identifier = "power-ruler-tool";
 
   constructor(editor) {
     super(editor);
     thePowerRulerTool = this;
-    this.fontController = editor.fontController;
-    this.glyphRulers = {};
-    this.active = editor.visualizationLayersSettings.model[POWER_RULER_IDENTIFIER];
-
-    editor.sceneSettingsController.addKeyListener(
-      ["fontLocationSourceMapped", "glyphLocation"],
-      throttleCalls(() => setTimeout(() => this.locationChanged(), 0), 20)
-    );
-
-    editor.visualizationLayersSettings.addKeyListener(
-      POWER_RULER_IDENTIFIER,
-      (event) => {
-        this.active = event.newValue;
-        if (event.newValue) {
-          this.recalc();
-        }
-      }
-    );
-
-    editor.visualizationLayersSettings.addKeyListener(
-      "fontra.cjk.design.frame",
-      (event) => this.recalc()
-    );
-
-    this.sceneController.addCurrentGlyphChangeListener((event) => {
-      this.recalc();
-    });
-  }
-
-  get currentGlyphName() {
-    return this.sceneSettings.selectedGlyphName;
+    this.placing = null;
   }
 
   draw(context, positionedGlyph, parameters, model, controller) {
-    if (!this.currentGlyphName) {
-      return; // Shouldn't happen
-    }
-    const rulerData = this.glyphRulers[this.currentGlyphName];
-    if (!rulerData) {
-      return;
-    }
-    const { intersections, measurePoints } = rulerData;
-    if (intersections?.length < 2) {
-      return;
-    }
-    const p1 = intersections[0];
-    const p2 = intersections.at(-1);
-
-    context.lineWidth = parameters.strokeWidth;
-    context.strokeStyle = parameters.strokeColor;
-    strokeLine(context, p1.x, p1.y, p2.x, p2.y);
-
-    context.fillStyle = parameters.intersectionColor;
-    for (const intersection of intersections) {
-      fillCircle(
+    const extraLines = rulerExtraLines(this.editor, positionedGlyph.glyph);
+    for (const { marker, geometry, isSelected, isHovered } of eachMarker(
+      positionedGlyph,
+      model,
+      "ruler",
+      { extraLines }
+    )) {
+      const drawn = isHovered ? hoverParameters(parameters) : parameters;
+      drawRuler(context, drawn, geometry);
+      drawGizmo(
         context,
-        intersection.x,
-        intersection.y,
-        parameters.intersectionRadius
+        model.gizmoReveal,
+        markerRulerGizmoKey(marker.id),
+        geometry.basePoint,
+        {
+          ...drawn,
+          gizmoColor: parameters.hoverLineColor,
+          gizmoHaloColor: parameters.gizmoHaloColor,
+        },
+        { hint: true }
       );
     }
-
-    context.font = `bold ${parameters.fontSize}px fontra-ui-regular, sans-serif`;
-    context.textAlign = "center";
-
-    context.scale(1, -1);
-    for (const measurePoint of measurePoints) {
-      if (measurePoint.distance < 0.1) {
-        continue;
-      }
-      const distance = measurePoint.distance.toString();
-      context.fillStyle = measurePoint.inside
-        ? parameters.insideBlobColor
-        : parameters.outsideBlobColor;
-      const width = context.measureText(distance).width;
-      fillPill(
-        context,
-        measurePoint.x,
-        -measurePoint.y,
-        width + parameters.fontSize,
-        parameters.fontSize * 1.3
-      );
-      context.fillStyle = measurePoint.inside
-        ? parameters.insideTextColor
-        : parameters.outsideTextColor;
-      context.fillText(
-        distance,
-        measurePoint.x,
-        -measurePoint.y + parameters.fontSize * 0.33
-      );
-    }
-  }
-
-  glyphChanged(glyphName) {
-    this.recalc();
-  }
-
-  locationChanged() {
-    this.recalc();
-  }
-
-  async recalc() {
-    if (!this.active || !this.currentGlyphName) {
-      return;
-    }
-    const ruler = this.glyphRulers[this.currentGlyphName];
-    if (!ruler) {
-      return;
-    }
-    const glyphController = await this.sceneModel.getSelectedStaticGlyphController();
-    const extraLines = this.computeSideBearingLines(glyphController);
-
-    this.glyphRulers[this.currentGlyphName] = this.recalcRulerFromLine(
-      glyphController,
-      ruler.basePoint,
-      ruler.directionVector,
-      extraLines
-    );
-    this.canvasController.requestUpdate();
-  }
-
-  recalcRulerFromPoint(glyphController, point, shiftConstrain) {
-    delete this.glyphRulers[this.currentGlyphName];
-
-    const extraLines = this.computeSideBearingLines(glyphController);
-
-    const pathHitTester = glyphController.flattenedPathHitTester;
-    const nearestHit = pathHitTester.findNearest(point, extraLines);
-    if (nearestHit) {
-      const derivative = nearestHit.segment.bezier.derivative(nearestHit.t);
-      let directionVector = vector.normalizeVector({
-        x: -derivative.y,
-        y: derivative.x,
+    if (this.placing) {
+      const direction = aimedDirection({ angle: this.placing.angle });
+      drawRuler(context, parameters, {
+        ...measureRuler(
+          positionedGlyph.glyph.flattenedPathHitTester,
+          this.placing.at,
+          direction,
+          extraLines
+        ),
       });
-
-      if (shiftConstrain) {
-        directionVector = constrainHorVerDiag(directionVector);
-      }
-
-      this.glyphRulers[this.currentGlyphName] = this.recalcRulerFromLine(
-        glyphController,
-        point,
-        directionVector,
-        extraLines
-      );
     }
-    this.canvasController.requestUpdate();
-  }
-
-  recalcRulerFromLine(glyphController, basePoint, directionVector, extraLines) {
-    const pathHitTester = glyphController.flattenedPathHitTester;
-
-    const intersections = pathHitTester.rayIntersections(
-      basePoint,
-      directionVector,
-      extraLines
-    );
-    const measurePoints = [];
-    let winding = 0;
-    for (const i of range(intersections.length - 1)) {
-      winding += intersections[i].winding;
-      const j = i + 1;
-      const v = vector.subVectors(intersections[j], intersections[i]);
-      const measurePoint = vector.addVectors(
-        intersections[i],
-        vector.mulVectorScalar(v, 0.5)
-      );
-      measurePoint.distance = round(Math.hypot(v.x, v.y), 1);
-      measurePoint.inside = !!winding;
-      measurePoints.push(measurePoint);
-    }
-    return {
-      basePoint,
-      directionVector,
-      intersections,
-      measurePoints,
-    };
-  }
-
-  computeSideBearingLines(glyphController) {
-    const extraLines = [];
-    let doTopAndBottom = false;
-    let left, right, top, bottom;
-    if (this.editor.visualizationLayersSettings.model["fontra.cjk.design.frame"]) {
-      doTopAndBottom = true;
-      const { frameBottomLeft, frameHeight } =
-        this.editor.cjkDesignFrame.cjkDesignFrameParameters;
-      left = frameBottomLeft.x;
-      right = glyphController.xAdvance - frameBottomLeft.x;
-      bottom = frameBottomLeft.y;
-      top = bottom + frameHeight;
-    } else {
-      left = 0;
-      right = glyphController.xAdvance;
-      top = this.fontController.unitsPerEm;
-      bottom = -this.fontController.unitsPerEm;
-    }
-
-    for (const x of [left, right]) {
-      extraLines.push({ p1: { x: x, y: bottom }, p2: { x: x, y: top } });
-    }
-
-    if (doTopAndBottom) {
-      for (const y of [bottom, top]) {
-        extraLines.push({ p1: { x: left, y: y }, p2: { x: right, y: y } });
-      }
-    }
-    return extraLines;
   }
 
   haveHoveredGlyph(event) {
@@ -263,11 +161,41 @@ export class PowerRulerTool extends BaseTool {
     return !!this.sceneModel.glyphAtPoint(point);
   }
 
+  // Only rulers; the marker tool handles other markers.
+  rulerAtPoint(event) {
+    const positionedGlyph = this.sceneModel.getSelectedPositionedGlyph();
+    if (!positionedGlyph) {
+      return undefined;
+    }
+    const point = this.sceneController.localPoint(event);
+    const target = this.sceneModel.markerAtPoint(
+      point,
+      this.sceneController.mouseClickMargin,
+      positionedGlyph
+    );
+    if (!target) {
+      return undefined;
+    }
+    const marker = getMarkers(this.sceneModel._getEditLayerGlyph(positionedGlyph)).find(
+      (candidate) => candidate.id === target.markerId
+    );
+    return marker && markerKind(marker) === "ruler" ? marker : undefined;
+  }
+
   handleHover(event) {
-    if (!this.sceneModel.selectedGlyph?.isEditing || this.haveHoveredGlyph(event)) {
+    if (!this.sceneModel.selectedGlyph?.isEditing) {
       this.editor.tools["pointer-tool"].handleHover(event);
       return;
     }
+    const ruler = this.rulerAtPoint(event);
+    this.sceneController.hoverSelection = ruler
+      ? new Set([`marker/${ruler.id}`])
+      : new Set();
+    if (!ruler && this.haveHoveredGlyph(event)) {
+      this.editor.tools["pointer-tool"].handleHover(event);
+      return;
+    }
+    this.canvasController.requestUpdate();
     this.setCursor();
   }
 
@@ -280,66 +208,132 @@ export class PowerRulerTool extends BaseTool {
   }
 
   async handleDrag(eventStream, initialEvent) {
-    if (
-      !this.sceneModel.selectedGlyph?.isEditing ||
-      this.haveHoveredGlyph(initialEvent)
-    ) {
+    if (!this.sceneModel.selectedGlyph?.isEditing) {
       await this.editor.tools["pointer-tool"].handleDrag(eventStream, initialEvent);
       return;
     }
-    if (!this.currentGlyphName) {
-      return;
-    }
-    const isDoubleClick = initialEvent.detail == 2;
-    this.editor.visualizationLayersSettings.model[POWER_RULER_IDENTIFIER] =
-      !isDoubleClick;
-    if (isDoubleClick) {
-      return;
-    }
-
     const positionedGlyph = this.sceneModel.getSelectedPositionedGlyph();
-    const point = this.sceneController.localPoint(initialEvent);
-    point.x -= positionedGlyph.x;
-    point.y -= positionedGlyph.y;
-    this.recalcRulerFromPoint(positionedGlyph.glyph, point, initialEvent.shiftKey);
-
-    let lastPoint = point;
-    for await (const event of eventStream) {
-      let point;
-      if (event.x === undefined) {
-        // Possibly modifier key changed event
-        point = lastPoint;
-      } else {
-        point = this.sceneController.localPoint(event);
-        point.x -= positionedGlyph.x;
-        point.y -= positionedGlyph.y;
-        lastPoint = point;
-      }
-      this.recalcRulerFromPoint(positionedGlyph.glyph, point, event.shiftKey);
+    if (!positionedGlyph) {
+      return;
     }
+
+    const ruler = this.rulerAtPoint(initialEvent);
+    if (ruler) {
+      if (initialEvent.detail == 2 || initialEvent.myTapCount == 2) {
+        eventStream.done();
+        await deleteMarkers(this.sceneController, [ruler.id], "Delete Ruler");
+        this.sceneController.selection = new Set();
+        return;
+      }
+      this.sceneController.selection = new Set([`marker/${ruler.id}`]);
+      if (await shouldInitiateDrag(eventStream, initialEvent)) {
+        await handleMarkerDrag({
+          sceneController: this.sceneController,
+          eventStream,
+          initialEvent,
+          markerId: ruler.id,
+          extraLines: rulerExtraLines(this.editor, positionedGlyph.glyph),
+        });
+      }
+      return;
+    }
+
+    if (this.haveHoveredGlyph(initialEvent)) {
+      await this.editor.tools["pointer-tool"].handleDrag(eventStream, initialEvent);
+      return;
+    }
+    await this.placeRuler(eventStream, initialEvent, positionedGlyph);
+  }
+
+  // Written once on release: one undo step.
+  async placeRuler(eventStream, initialEvent, positionedGlyph) {
+    const glyphController = positionedGlyph.glyph;
+    const extraLines = rulerExtraLines(this.editor, glyphController);
+    const placementAt = (event) => {
+      const point = this.sceneController.localPoint(event);
+      return rulerPlacement(
+        glyphController.flattenedPathHitTester,
+        { x: point.x - positionedGlyph.x, y: point.y - positionedGlyph.y },
+        extraLines,
+        event.shiftKey
+      );
+    };
+
+    this.placing = placementAt(initialEvent);
+    this.canvasController.requestUpdate();
+    for await (const event of eventStream) {
+      if (event.type === "mousemove" || event.type === "mouseup") {
+        this.placing = placementAt(event) || this.placing;
+        this.canvasController.requestUpdate();
+      }
+    }
+    const placed = this.placing;
+    this.placing = null;
+    this.canvasController.requestUpdate();
+    if (!placed) {
+      return;
+    }
+    await placeMarker(
+      this.sceneController,
+      () => ({ kind: "ruler", ends: [], at: placed.at, angle: placed.angle }),
+      "Place Ruler"
+    );
   }
 
   handleKeyDown(event) {
-    if (event.key === "Backspace" && this.currentGlyphName) {
-      event.stopImmediatePropagation();
-      delete this.glyphRulers[this.currentGlyphName];
-      this.canvasController.requestUpdate();
+    if (event.key === "Backspace") {
+      const doomed = rulerIdsIn(this.sceneController.selection);
+      if (doomed.length) {
+        event.stopImmediatePropagation();
+        deleteMarkers(this.sceneController, doomed, "Delete Ruler");
+        this.sceneController.selection = new Set();
+        return true;
+      }
     }
+    return super.handleKeyDown(event);
   }
 }
 
-// TODO: we need drawing-tools.js
-function fillPill(context, cx, cy, length, height) {
-  const radius = height / 2;
-  const offset = length / 2 - radius;
-  context.beginPath();
-  context.arc(cx - offset, cy, radius, 0.5 * Math.PI, -0.5 * Math.PI, false);
-  context.arc(cx + offset, cy, radius, -0.5 * Math.PI, 0.5 * Math.PI, false);
-  context.fill();
+function rulerIdsIn(selection) {
+  return (parseSelection(selection || []).marker || []).map(String);
 }
 
-function fillCircle(context, cx, cy, radius) {
-  context.beginPath();
-  context.arc(cx, cy, radius, 0, 2 * Math.PI, false);
-  context.fill();
+// Black spans read normally on the label, white spans inverted.
+function drawRuler(context, parameters, { intersections, measurePoints }) {
+  if (!intersections || intersections.length < 2) {
+    return;
+  }
+  const p1 = intersections[0];
+  const p2 = intersections.at(-1);
+
+  context.lineWidth = parameters.strokeWidth;
+  context.strokeStyle = parameters.strokeColor;
+  strokeLine(context, p1.x, p1.y, p2.x, p2.y);
+
+  // Triangles aim into the black; along the ruler when black is on neither or both sides.
+  context.fillStyle = parameters.intersectionColor;
+  const along = vector.normalizeVector(vector.subVectors(p2, p1));
+  let winding = 0;
+  for (const intersection of intersections) {
+    const insideBefore = !!winding;
+    winding += intersection.winding || 0;
+    const insideAfter = !!winding;
+    const into = insideBefore && !insideAfter ? -1 : 1;
+    traceTriangle(
+      context,
+      { point: intersection, direction: { x: along.x * into, y: along.y * into } },
+      parameters.intersectionRadius,
+      0
+    );
+    context.fill();
+  }
+
+  for (const measurePoint of measurePoints) {
+    if (measurePoint.distance < 0.1) {
+      continue;
+    }
+    drawLabel(context, parameters, measurePoint, measurePoint.distance.toString(), {
+      inverse: !measurePoint.inside,
+    });
+  }
 }

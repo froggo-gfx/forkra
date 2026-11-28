@@ -1,6 +1,15 @@
+import {
+  actionsCell,
+  rowAction,
+  tableCell,
+  tableRow,
+} from "@fontra/web-components/data-table.js";
 import { IconButton } from "@fontra/web-components/icon-button.js"; // required for "icon-button"
-import { showMenu } from "@fontra/web-components/menu-panel.js";
+import "@fontra/web-components/text-button.js";
+import "@fontra/web-components/labeled-toggle.js";
 import { dialogSetup, message } from "@fontra/web-components/modal-dialog.js";
+import { setDesktopPreference } from "./desktop-settings.js";
+import { requestGlyphSetDownload } from "./glyphsets-controller.js";
 import * as html from "./html-utils.js";
 import { translate } from "./localization.js";
 import { ObservableController } from "./observable-object.ts";
@@ -9,58 +18,11 @@ import { union } from "./set-ops.js";
 import {
   labeledCheckbox,
   labeledPopupSelect,
+  checkmark,
   labeledTextInput,
   popupSelect,
 } from "./ui-utils.js";
-import { fetchJSON } from "./utils.ts";
-
-export const glyphSetsUIStyles = `
-.glyph-set-container {
-  display: grid;
-  justify-items: left;
-  gap: 0.5em;
-}
-
-.checkbox-group {
-  width: 100%;
-  display: grid;
-  grid-template-columns: auto auto;
-  justify-content: space-between;
-}
-
-.glyphset-button-group {
-  display: grid;
-  grid-template-columns: auto auto;
-  gap: 0.2em;
-  align-items: center;
-}
-
-icon-button {
-  width: 1.3em;
-  height: 1.3em;
-}
-
-.glyphset-error-button {
-  color: var(--fontra-light-red-color);
-  opacity: 0;
-}
-
-.glyphset-error-button.glyphset-error {
-  opacity: 1;
-}
-
-.glyphset-error-button.loading {
-  opacity: 1;
-  color: #8888;
-  animation: loading-spinner 0.8s linear infinite;
-}
-
-@keyframes loading-spinner {
-  to {
-    transform: rotate(360deg);
-  }
-}
-`;
+import { escapeHTMLCharacters, fetchJSON } from "./utils.ts";
 
 export class GlyphSetsUIController {
   constructor(settingsController, options) {
@@ -73,6 +35,7 @@ export class GlyphSetsUIController {
       copyToLabel,
       otherCollectionKey,
       accordionId,
+      createdOnlyKey,
     } = options;
 
     this.settingsController = settingsController;
@@ -82,18 +45,20 @@ export class GlyphSetsUIController {
     this.copyToLabel = copyToLabel;
     this.otherCollectionKey = otherCollectionKey;
     this.accordionId = accordionId;
+    this.createdOnlyKey = createdOnlyKey;
 
+    this.addGlyphSetToolTip = addGlyphSetToolTip;
     this.glyphSetErrorButtons = {};
-    this.checkboxGroup = new CheckboxGroup(settingsController, selectionKey);
     this.accordionItem = {
       label,
       id,
       content: html.div(),
-      auxiliaryHeaderElement: this.makeAddGlyphSetButton(addGlyphSetToolTip),
       open: true,
     };
 
-    settingsController.addKeyListener(collectionKey, (event) => this.updateGlyphSets());
+    settingsController.addKeyListener([collectionKey, selectionKey], (event) =>
+      this.updateGlyphSets()
+    );
 
     settingsController.addKeyListener(
       "glyphSetErrors",
@@ -114,9 +79,7 @@ export class GlyphSetsUIController {
             continue;
           }
 
-          errorButton.src = isLoading
-            ? "/tabler-icons/loader-2.svg"
-            : "/tabler-icons/alert-triangle.svg";
+          errorButton.src = isLoading ? "loader-2" : "alert-triangle";
 
           errorButton.classList.toggle(
             "glyphset-error",
@@ -135,14 +98,6 @@ export class GlyphSetsUIController {
   updateGlyphSets() {
     this.accordionItem.content.innerHTML = "";
     this.accordionItem.content.appendChild(this.makeGlyphSetsUI());
-  }
-
-  makeAddGlyphSetButton(toolTip) {
-    return html.createDomElement("icon-button", {
-      src: "/images/plus.svg",
-      onclick: (event) => this.addGlyphSet(event),
-      title: toolTip,
-    });
   }
 
   async addGlyphSet(event) {
@@ -184,11 +139,14 @@ export class GlyphSetsUIController {
     this.settings[this.collectionKey] = glyphSets;
   }
 
+  // Re-downloads the list. A new entry object makes views reload it without editing the font.
   reloadGlyphSet(event, glyphSet) {
-    this.settings[this.collectionKey] = {
-      ...this.settings[this.collectionKey],
-      [glyphSet.url]: { ...glyphSet },
-    };
+    requestGlyphSetDownload(glyphSet.url);
+    this.settingsController.setItem(
+      this.collectionKey,
+      { ...this.settings[this.collectionKey], [glyphSet.url]: { ...glyphSet } },
+      { glyphSetDownload: true }
+    );
   }
 
   copyGlyphSet(event, glyphSet) {
@@ -200,24 +158,75 @@ export class GlyphSetsUIController {
 
   makeGlyphSetsUI() {
     const glyphSets = this.prepareGlyphSets(this.settings[this.collectionKey]);
+    const selected = new Set(this.settings[this.selectionKey]);
+    const setSelected = (keys) => {
+      this.settings[this.selectionKey] = [...keys];
+    };
+
+    const table = html.createDomElement("data-table");
+    table.look = "select";
+    table.selectAllClassName = "checkmark";
+    table.columns = [
+      { label: "", selectAll: true, size: "hug" },
+      { label: "name", size: "draggable", width: 120 },
+      { label: "", size: "hug" },
+    ];
+    table.resizable = true;
+    table.minHeight = 48;
+    table.style.setProperty("--data-table-height", "76px");
+    table.heightStorageKey = `fontra-glyph-sets-table-height-${this.collectionKey}`;
+    table.columnWidthsStorageKey = `fontra-glyph-sets-column-widths-${this.collectionKey}`;
+    table.onSelectAllChange = (checked) =>
+      setSelected(checked ? glyphSets.map(({ key }) => key) : []);
+    table.setRows(
+      glyphSets,
+      ({ key, label, glyphSet }) =>
+        tableRow(key, [
+          tableCell([
+            checkmark(selected.has(key), "", (checked) => {
+              const keys = new Set(selected);
+              checked ? keys.add(key) : keys.delete(key);
+              setSelected(keys);
+            }),
+          ]),
+          tableCell([label]),
+          actionsCell(glyphSet.url ? this.glyphSetActions(glyphSet) : []),
+        ]),
+      { rowId: ({ key }) => key }
+    );
+    const shownCount = glyphSets.filter(({ key }) => selected.has(key)).length;
+    table.setSelectAllState({
+      checked: !!glyphSets.length && shownCount === glyphSets.length,
+      indeterminate: shownCount > 0 && shownCount < glyphSets.length,
+    });
+
+    const createdOnly = this.createdOnlyKey
+      ? html.createDomElement("labeled-toggle", {
+          label: translate("glyph-organizing.created-only"),
+          onchange: (event) => {
+            this.settings[this.createdOnlyKey] = event.target.checked;
+          },
+        })
+      : null;
+    if (createdOnly) {
+      createdOnly.checked = !!this.settings[this.createdOnlyKey];
+    }
 
     return html.div({ class: "glyph-set-container" }, [
-      this.checkboxGroup.makeCheckboxUI(glyphSets),
+      ...(createdOnly ? [createdOnly] : []),
+      table,
+      html.createDomElement("text-button", {
+        "label": "add",
+        "size": "S",
+        "data-tooltip": this.addGlyphSetToolTip,
+        "onclick": (event) => this.addGlyphSet(event),
+      }),
     ]);
   }
 
   prepareGlyphSets(glyphSets) {
     return Object.entries(glyphSets)
-      .map(([key, glyphSet]) => ({
-        key,
-        label: glyphSet.name,
-        extraItem: glyphSet.url
-          ? html.div({ class: "glyphset-button-group" }, [
-              this.makeGlyphSetErrorButton(glyphSet),
-              this.makeGlyphSetMenuButton(glyphSet),
-            ])
-          : null,
-      }))
+      .map(([key, glyphSet]) => ({ key, label: glyphSet.name, glyphSet }))
       .sort((a, b) => {
         if (a.label == b.label) {
           return 0;
@@ -231,58 +240,54 @@ export class GlyphSetsUIController {
       });
   }
 
-  makeGlyphSetMenuButton(glyphSet) {
-    return html.createDomElement("icon-button", {
-      src: "/tabler-icons/pencil.svg",
-      onclick: (event) => {
-        const buttonRect = event.target.getBoundingClientRect();
-        showMenu(
-          [
-            {
-              title: translate("action-topics.menu.edit"),
-              callback: (event) => {
-                this.editGlyphSet(event, glyphSet);
-              },
-            },
-            {
-              title: translate("action.delete"),
-              callback: (event) => {
-                this.deleteGlyphSet(event, glyphSet);
-              },
-            },
-            {
-              title: translate("glyph-organizing.glyph-set.reload"),
-              callback: (event) => {
-                this.reloadGlyphSet(event, glyphSet);
-              },
-            },
-            {
-              title: translate("glyph-organizing.glyph-set.copy-to", this.copyToLabel),
-              callback: (event) => {
-                this.copyGlyphSet(event, glyphSet);
-              },
-            },
-          ],
-          {
-            x: buttonRect.left,
-            y: buttonRect.bottom,
-          }
-        );
-      },
-    });
+  glyphSetActions(glyphSet) {
+    return [
+      this.makeGlyphSetErrorButton(glyphSet),
+      rowAction({
+        src: "pencil",
+        tooltip: translate("action-topics.menu.edit"),
+        onClick: (event) => this.editGlyphSet(event, glyphSet),
+      }),
+      rowAction({
+        src: "arrow-big-right",
+        tooltip: translate(
+          "glyph-organizing.glyph-set.copy-to.tooltip",
+          this.copyToLabel
+        ),
+        onClick: (event) => this.copyGlyphSet(event, glyphSet),
+      }),
+      rowAction({
+        src: "refresh",
+        tooltip: translate("glyph-organizing.glyph-set.reload.tooltip"),
+        onClick: (event) => this.reloadGlyphSet(event, glyphSet),
+      }),
+      rowAction({
+        src: "delete",
+        tooltip: translate("action.delete"),
+        onClick: (event) => this.deleteGlyphSet(event, glyphSet),
+      }),
+    ];
   }
 
   makeGlyphSetErrorButton(glyphSet) {
-    const errorButton = html.createDomElement("icon-button", {
-      class: "glyphset-error-button",
-      src: "/tabler-icons/alert-triangle.svg",
-      onclick: (event) => {
+    const errorButton = rowAction({
+      src: "alert-triangle",
+      reveal: "always",
+      className: "glyphset-error-button",
+      onClick: () => {
         const errorMessage = this.settings.glyphSetErrors[glyphSet.url];
         if (errorMessage) {
-          message(`The glyph set “${glyphSet.name}” could not be loaded`, errorMessage);
+          // The message is HTML; an error may quote the downloaded file.
+          message(
+            `The glyph set “${glyphSet.name}” could not be loaded`,
+            escapeHTMLCharacters(errorMessage)
+          );
         }
       },
     });
+    const error = this.settings.glyphSetErrors?.[glyphSet.url];
+    errorButton.classList.toggle("glyphset-error", !!(error && error !== "..."));
+    errorButton.classList.toggle("loading", error === "...");
 
     this.glyphSetErrorButtons[glyphSet.url] = errorButton;
 
@@ -304,14 +309,21 @@ export class CheckboxGroup {
       }
     });
 
-    return html.div({ class: "checkbox-group" }, [
-      ...checkboxItems
-        .map(({ key, label, extraItem }) => [
-          labeledCheckbox(label, this.checkboxController, key),
-          extraItem ? extraItem : html.div(),
-        ])
-        .flat(),
-    ]);
+    return html.div(
+      { class: "checkbox-group" },
+      checkboxItems.map(({ key, label }) => {
+        const row = checkmark(
+          this.checkboxController.model[key],
+          label,
+          (checked) => (this.checkboxController.model[key] = checked)
+        );
+        const input = row;
+        this.checkboxController.addKeyListener(key, (event) => {
+          input.checked = !!event.newValue;
+        });
+        return row;
+      })
+    );
   }
 }
 
@@ -324,9 +336,17 @@ function makeCheckboxController(settingsController, settingsKey) {
 
   checkboxController.addListener((event) => {
     if (!event.senderInfo?.sentFromSettings) {
-      settings[settingsKey] = Object.entries(checkboxController.model)
+      const keys = Object.entries(checkboxController.model)
         .filter(([key, value]) => value)
         .map(([key, value]) => key);
+      // Writing unchanged keys back would still notify every listener (the font overview rebuilds all cells).
+      const current = settings[settingsKey];
+      if (
+        keys.length !== current.length ||
+        keys.some((key) => !current.includes(key))
+      ) {
+        settings[settingsKey] = keys;
+      }
     }
   });
 
@@ -439,7 +459,7 @@ class AddPresetGlyphSetDialog {
 
     this.dialogController.addKeyListener("collectionName", (event) => {
       this.setSelectedGlyphsetCollection(event.newValue);
-      localStorage.setItem(SELECTED_GLYPHSET_LOCAL_STORAGE_KEY, event.newValue);
+      setDesktopPreference(SELECTED_GLYPHSET_LOCAL_STORAGE_KEY, event.newValue);
     });
 
     this.dialogController.model.collectionName =
@@ -648,17 +668,22 @@ export function getGlyphSetsUIControllers(settingsController, accordionId) {
       id: "project-glyph-sets",
       collectionKey: "projectGlyphSets",
       selectionKey: "projectGlyphSetSelection",
-      addGlyphSetToolTip: "Add a glyph set to the project",
+      addGlyphSetToolTip: translate(
+        "glyph-organizing.add-glyph-set-to-project.tooltip"
+      ),
       copyToLabel: translate("glyph-organizing.my-glyph-sets"),
       otherCollectionKey: "myGlyphSets",
       accordionId,
+      createdOnlyKey: "createdGlyphsOnly",
     }),
     new GlyphSetsUIController(settingsController, {
       label: translate("glyph-organizing.my-glyph-sets"),
       id: "my-glyph-sets",
       collectionKey: "myGlyphSets",
       selectionKey: "myGlyphSetSelection",
-      addGlyphSetToolTip: "Add a glyph set to my sets",
+      addGlyphSetToolTip: translate(
+        "glyph-organizing.add-glyph-set-to-my-sets.tooltip"
+      ),
       copyToLabel: translate("glyph-organizing.project-glyph-sets"),
       otherCollectionKey: "projectGlyphSets",
       accordionId,

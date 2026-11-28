@@ -1814,3 +1814,71 @@ def unpackSources(sources):
         {k: getattr(s, k) for k in ["location", "styleName", "filename", "layerName"]}
         for s in sources
     ]
+
+
+internalData = {"fontra.internal": {"letterspacer": {"area": 400}, "side": None}}
+
+
+def reopen(backend):
+    isUFO = isinstance(backend, UFOBackend)
+    return type(backend).fromPath(backend.path if isUFO else backend.dsDoc.path)
+
+
+@pytest.mark.parametrize("fixture", ["writableTestFont", "writableTestFontSingleUFO"])
+async def test_sourceCustomData_survives_reopen(fixture, request):
+    font = request.getfixturevalue(fixture)
+    sources = await font.getSources()
+    for source in sources.values():
+        source.customData.update(internalData)
+    await font.putSources(sources)
+
+    for backend in (font, reopen(font)):
+        reopened = await backend.getSources()
+        assert set(reopened) == set(sources)
+        for source in reopened.values():
+            expected = internalData["fontra.internal"]
+            assert source.customData["fontra.internal"] == expected
+
+
+@pytest.mark.parametrize("fixture", ["writableTestFont", "writableTestFontSingleUFO"])
+async def test_sourceCustomData_is_separate_from_fontCustomData(fixture, request):
+    font = request.getfixturevalue(fixture)
+    sources = await font.getSources()
+    source = next(iter(sources.values()))
+    source.customData.update(internalData)
+    await font.putSources(sources)
+
+    customData = await font.getCustomData()
+    assert not [key for key in customData if "source.customData" in key]
+
+    customData["testing"] = 12
+    await font.putCustomData(customData)
+    reopened = reopen(font)
+    assert (await reopened.getCustomData())["testing"] == 12
+    reopenedSources = await reopened.getSources()
+    assert any("fontra.internal" in s.customData for s in reopenedSources.values())
+
+
+@pytest.mark.parametrize("fixture", ["writableTestFont", "writableTestFontSingleUFO"])
+async def test_layerCustomData_survives_reopen(fixture, request):
+    font = request.getfixturevalue(fixture)
+    glyph = await font.getGlyph("A")
+    layerNames = sorted(glyph.layers)
+    for layerName in layerNames:
+        glyph.layers[layerName].glyph.customData = {
+            "fontra.internal": {"markers": {"layer": layerName}, "side": None}
+        }
+    glyphMap = await font.getGlyphMap()
+    await font.putGlyph("A", glyph, glyphMap["A"])
+
+    reopened = await reopen(font).getGlyph("A")
+    for layerName in layerNames:
+        assert reopened.layers[layerName].glyph.customData == {
+            "fontra.internal": {"markers": {"layer": layerName}, "side": None}
+        }
+
+    for layerName in layerNames:
+        reopened.layers[layerName].glyph.customData = {}
+    await font.putGlyph("A", reopened, glyphMap["A"])
+    again = await reopen(font).getGlyph("A")
+    assert all(not layer.glyph.customData for layer in again.layers.values())

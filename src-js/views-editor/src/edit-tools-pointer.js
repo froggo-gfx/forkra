@@ -1,3 +1,9 @@
+import { applyLatchedPointerMode } from "./pointer-modes.js";
+import {
+  eventMatchesActionBaseKey,
+  eventMatchesActionShortCut,
+  makeHoldKeyRelease,
+} from "@fontra/core/actions.js";
 import { recordChanges } from "@fontra/core/change-recorder.js";
 import {
   ChangeCollector,
@@ -19,12 +25,17 @@ import {
   symmetricDifference,
   union,
 } from "@fontra/core/set-ops.js";
+import {
+  getRibbonData,
+  parseEditableGeneratedHandleKey,
+} from "@fontra/core/ribbon-model.js";
+import { dragSnapPolicy } from "@fontra/core/snapping.js";
 import { Transform } from "@fontra/core/transform.js";
 import {
   assert,
   boolInt,
-  commandKeyProperty,
   enumerate,
+  isMac,
   modulo,
   parseSelection,
   range,
@@ -32,21 +43,140 @@ import {
 import { copyBackgroundImage, copyComponent } from "@fontra/core/var-glyph.js";
 import { VarPackedPath } from "@fontra/core/var-path.js";
 import * as vector from "@fontra/core/vector.js";
+import {
+  BASE_EXPAND_BEHAVIOR_NAME,
+  createBaseExpandTargetEntries,
+  getBaseExpandBehaviorName,
+} from "./base-expand-editing.js";
 import { EditBehaviorFactory } from "./edit-behavior.js";
 import { BaseTool, shouldInitiateDrag } from "./edit-tools-base.js";
 import { handlesEqual } from "./edit-tools-pen.js";
+import {
+  HANDLE_LENGTH_BEHAVIOR_NAME,
+  createHandleLengthTargetEntries,
+  getHandleLengthBehaviorName,
+} from "./handle-length-editing.js";
+import { rulerExtraLinesFor } from "./edit-tools-power-ruler.js";
+import { deleteMarkers, handleMarkerDrag, unaimMarker } from "./marker-editing.js";
+
+import { MeasureInteraction } from "./measure-interactions.js";
 import { getPinPoint } from "./panel-transformation.js";
+import {
+  POINT_SLIDE_BEHAVIOR_NAME,
+  createPointSlideTargetEntries,
+  getPointSlideBehaviorName,
+} from "./point-slide-editing.js";
 import { equalGlyphSelection } from "./scene-controller.js";
+import {
+  resetPanelGeneratedHandle,
+  resetPanelEdgePoints,
+} from "./ribbon-panel-edits.js";
+import {
+  createEditableGeneratedHandleTargetEntries,
+  createEditableGeneratedPointTargetEntries,
+  createRibbonEdgePointTargetEntries,
+  getSelectionTargetKinds,
+  getRibbonModifierBehaviorName,
+  getRibbonEdgePointBehaviorName,
+  hasRibbonPointSelection,
+  isFixedEdgePointBehaviorName,
+  makeRibbonModifierOptions,
+  makeRibbonPointKey,
+  makeRibbonPointTargetEntry,
+  makeRibbonTensionAwareTargetEntry,
+  parseRibbonPointKey,
+  toggleRibbonSmooth,
+} from "./ribbon-editing.js";
+import {
+  SnappingSession,
+  draggedPointsAreCorners,
+  constraintLineForDelta,
+  draggedSnapPositions,
+  landedSnapAnchors,
+  selectedPointIndices,
+} from "./snapping-interactions.js";
+import {
+  createTensionAwareTargetEntries,
+  getTensionAwareBehaviorName,
+  isPathTensionAwareBehaviorName,
+  isRibbonTensionAwareBehaviorName,
+} from "./tension-aware-editing.js";
 import {
   glyphSelector,
   registerVisualizationLayerDefinition,
   strokeRoundNode,
   strokeSquareNode,
 } from "./visualization-layer-definitions.js";
+import {
+  findTunniGizmo,
+  isTunniOnCurveType,
+  tunniGizmoContourKey,
+  TunniGizmoReveal,
+} from "./tunni-gizmos.js";
+import { GIZMO_TUNING } from "./gizmo.js";
+import {
+  equalizeSegmentDistances,
+  equalizeRibbonTunniTensions,
+  handleGeneratedTunniCommand,
+  handleGeneratedTunniDrag,
+  handleRibbonTunniDrag,
+  handleTunniDrag,
+} from "./tunni-interactions.js";
+
+const MARKER_AIM_REVEAL_MS = 500;
+// Screen-pixel radius for showing a ray's aim handle.
+const MARKER_AIM_REVEAL_RADIUS = 24;
 
 const transformHandleMargin = 6;
 const transformHandleSize = 8;
 const rotationHandleSizeFactor = 1.2;
+const REALTIME_EDGE_POINT_TANGENT_ACTION = "action.realtime.edge-point-tangent";
+const REALTIME_FIXED_EDGE_POINT_ACTION = "action.realtime.fixed-edge-point";
+const REALTIME_FIXED_EDGE_POINT_COMPRESS_ACTION =
+  "action.realtime.fixed-edge-point-compress";
+const REALTIME_TENSION_AWARE_ACTION = "action.realtime.tension-aware";
+const REALTIME_INDEPENDENT_EDGE_POINT_ACTION = "action.realtime.independent-edge-point";
+const REALTIME_POWER_TENSION_AWARE_ACTION = "action.realtime.power-tension-aware";
+const REALTIME_POINT_SLIDE_ACTION = "action.realtime.point-slide";
+const REALTIME_HANDLE_LENGTH_ACTION = "action.realtime.handle-length";
+
+const REALTIME_MODIFIER_ACTIONS = [
+  {
+    action: REALTIME_EDGE_POINT_TANGENT_ACTION,
+    modeProperty: "tangentEdgePointMode",
+  },
+  {
+    action: REALTIME_FIXED_EDGE_POINT_ACTION,
+    modeProperty: "fixedEdgePointMode",
+  },
+  {
+    action: REALTIME_FIXED_EDGE_POINT_COMPRESS_ACTION,
+    modeProperty: "fixedEdgePointCompressMode",
+  },
+  {
+    action: REALTIME_TENSION_AWARE_ACTION,
+    modeProperty: "tensionAwareMode",
+    // Alt with X or C is the proportional drag, so Alt may be pressed first.
+    acceptsAlt: true,
+  },
+  {
+    action: REALTIME_INDEPENDENT_EDGE_POINT_ACTION,
+    modeProperty: "independentEdgePointMode",
+  },
+  {
+    action: REALTIME_POWER_TENSION_AWARE_ACTION,
+    modeProperty: "powerTensionAwareMode",
+    acceptsAlt: true,
+  },
+  {
+    action: REALTIME_POINT_SLIDE_ACTION,
+    modeProperty: "pointSlideMode",
+  },
+  {
+    action: REALTIME_HANDLE_LENGTH_ACTION,
+    modeProperty: "handleLengthMode",
+  },
+];
 
 export class PointerTools {
   identifier = "pointer-tools";
@@ -54,10 +184,99 @@ export class PointerTools {
 }
 
 export class PointerTool extends BaseTool {
-  iconPath = "/images/pointer.svg";
+  iconPath = "tool-pointer";
   identifier = "pointer-tool";
 
+  constructor(...args) {
+    super(...args);
+    this.measureInteraction = new MeasureInteraction(this);
+    this.tangentEdgePointMode = false;
+    this.fixedEdgePointMode = false;
+    this.fixedEdgePointCompressMode = false;
+    this.tensionAwareMode = false;
+    this.independentEdgePointMode = false;
+    this.powerTensionAwareMode = false;
+    this.pointSlideMode = false;
+    this.handleLengthMode = false;
+    this._realtimeModifierKeyUpHandlers = new Map();
+    this._boundRealtimeModifierWindowBlur = null;
+    // A chip-enabled mode has no key hold to cancel Alt's keyup (`makeHoldKeyRelease`).
+    window.addEventListener("keyup", (event) => {
+      if (
+        event.key === "Alt" &&
+        this.sceneController.selectedTool === this &&
+        this._altBelongsToTensionAware()
+      ) {
+        event.preventDefault();
+      }
+    });
+    // One reveal per scene, read by the drawing layers; every pointer tool must use it.
+    this.sceneModel.gizmoReveal ??= new TunniGizmoReveal(() =>
+      this.canvasController.requestUpdate()
+    );
+  }
+
+  get gizmoReveal() {
+    return this.sceneModel.gizmoReveal;
+  }
+
+  // Nearest gizmo: Tunni or ray aim handle, each found independently.
+  _findGizmo(point, radius, positionedGlyph, aimRadius = radius) {
+    const tunni = this._findTunniGizmo(point, radius, positionedGlyph);
+    const pixel = this.sceneController.onePixelUnit;
+    const aim = this.sceneModel.markerAimGizmoAtPoint(
+      point,
+      aimRadius,
+      positionedGlyph,
+      pixel
+    );
+    return aim && (!tunni || aim.distance < tunni.distance) ? aim : tunni;
+  }
+
+  _findTunniGizmo(point, radius, positionedGlyph) {
+    return findTunniGizmo(
+      { x: point.x - positionedGlyph.x, y: point.y - positionedGlyph.y },
+      radius,
+      {
+        path: positionedGlyph.glyph.path,
+        ribbonData: this.sceneModel._getEditLayerRibbonData(positionedGlyph),
+        settingsModel: this.editor.visualizationLayersSettings.model,
+      }
+    );
+  }
+
+  // The contour whose on-curve gizmos are revealed: the hovered segment's, or the shown one while on its gizmos.
+  _hoveredTunniContour(point, size, gizmo) {
+    // On a shown gizmo, or on the hint ring of a hidden one.
+    if (
+      gizmo &&
+      isTunniOnCurveType(gizmo.type) &&
+      (this.gizmoReveal.isContourArmed(tunniGizmoContourKey(gizmo.key)) ||
+        gizmo.distance <= GIZMO_TUNING.clickRadius * this.sceneController.onePixelUnit)
+    ) {
+      return tunniGizmoContourKey(gizmo.key);
+    }
+    const pathHit = this.sceneModel.pathHitAtPoint(point, size);
+    if (Number.isInteger(pathHit?.contourIndex)) {
+      const kind = this.sceneModel.isGeneratedPathContour(pathHit.contourIndex)
+        ? "generated"
+        : "basic";
+      return `${kind}:${pathHit.contourIndex}`;
+    }
+    for (const key of this.sceneModel.ribbonSegmentSelectionAtPoint(point, size)) {
+      const parsed = parseRibbonPointKey(key);
+      if (parsed) {
+        return `ribbon:${parsed.contourId}`;
+      }
+    }
+    return null;
+  }
+
   handleHover(event) {
+    if (this.measureInteraction.handleHover(event)) {
+      this.sceneController.hoveredGeneratedSegment = undefined;
+      return;
+    }
     const sceneController = this.sceneController;
     const point = sceneController.localPoint(event);
     const size = sceneController.mouseClickMargin;
@@ -67,7 +286,7 @@ export class PointerTool extends BaseTool {
       size,
       sceneController.selection,
       sceneController.hoverSelection,
-      event.altKey
+      this._ordinaryAltKey(event)
     );
 
     this.sceneController.sceneModel.showTransformSelection = true;
@@ -76,7 +295,7 @@ export class PointerTool extends BaseTool {
 
     if (
       this.sceneModel.canEdit &&
-      event.altKey &&
+      this._ordinaryAltKey(event) &&
       pathHit?.segment.points.length == 2
     ) {
       ({ insertHandles } = this.editor
@@ -90,6 +309,20 @@ export class PointerTool extends BaseTool {
       sceneController.hoverPathHit = pathHit;
     }
 
+    // Alt over a straight ribbon segment previews its handles.
+    this.editor.tools["ribbon-pen-tool"]._updateInsertHandlesPreview(
+      this.sceneModel.canEdit && !insertHandles && this._ordinaryAltKey(event)
+        ? event
+        : {}
+    );
+    if (this.sceneModel.ribbonInsertHandles) {
+      sceneController.hoverSelection = new Set();
+      sceneController.hoverPathHit = undefined;
+    }
+    sceneController.hoveredGeneratedSegment = sceneController.hoverSelection.size
+      ? undefined
+      : this.sceneModel.generatedSegmentAtPoint(point, size);
+
     if (!handlesEqual(insertHandles, this.sceneModel.pathInsertHandles)) {
       this.sceneModel.pathInsertHandles = insertHandles;
       this.canvasController.requestUpdate();
@@ -99,6 +332,36 @@ export class PointerTool extends BaseTool {
       sceneController.hoveredGlyph = this.sceneModel.glyphAtPoint(point);
     } else {
       sceneController.hoveredGlyph = undefined;
+    }
+
+    this.sceneController.sceneModel.showTransformSelection = true;
+
+    const positionedGlyph = sceneController.sceneModel.getSelectedPositionedGlyph();
+    const pixel = sceneController.onePixelUnit;
+    const gizmo = positionedGlyph
+      ? this._findGizmo(
+          point,
+          GIZMO_TUNING.revealRadius * pixel,
+          positionedGlyph,
+          MARKER_AIM_REVEAL_RADIUS * pixel
+        )
+      : null;
+    const hot = !!gizmo && gizmo.distance <= GIZMO_TUNING.clickRadius * pixel;
+    this.gizmoReveal.hover(gizmo?.key ?? null, {
+      hot,
+      ...(gizmo?.kind === "marker-aim" ? { delay: MARKER_AIM_REVEAL_MS } : {}),
+    });
+    this.gizmoReveal.hoverContour(this._hoveredTunniContour(point, size, gizmo));
+    if (
+      hot &&
+      this.gizmoReveal.isArmed(gizmo.key) &&
+      !this._ribbonPointUnder(point, size)
+    ) {
+      // Crosshair moves on-curves; pointer reshapes between them.
+      this.canvasController.canvas.style.cursor = isTunniOnCurveType(gizmo.type)
+        ? "crosshair"
+        : "pointer";
+      return;
     }
 
     const resizeHandle = this.getResizeHandle(event, sceneController.selection);
@@ -115,6 +378,155 @@ export class PointerTool extends BaseTool {
       this.setCursorForResizeHandle(resizeHandle);
     } else {
       this.setCursor();
+    }
+  }
+
+  // Pressing a ribbon gizmo selects its segment's two points; generated gizmos select nothing.
+  _ribbonPointUnder(point, size) {
+    return (
+      this.sceneModel.ribbonPointAtPoint(
+        point,
+        size,
+        parseSelection(this.sceneController.selection)
+      ).size > 0
+    );
+  }
+
+  _selectTunniGizmoOwner(gizmo, { basic = false } = {}) {
+    const keys = new Set();
+    const segment = gizmo.segment;
+    if (basic && gizmo.kind === "basic" && segment) {
+      // Selects the segment's two on-curves, like clicking the segment.
+      for (const pointIndex of [
+        segment.parentPointIndices[0],
+        segment.parentPointIndices.at(-1),
+      ]) {
+        keys.add(`point/${pointIndex}`);
+      }
+    } else if (gizmo.kind === "ribbon" && segment) {
+      for (const pointId of [segment.startPointId, segment.endPointId]) {
+        if (pointId !== undefined) {
+          keys.add(makeRibbonPointKey(gizmo.contourId, pointId));
+        }
+      }
+    }
+    if (keys.size) {
+      this.sceneController.selection = keys;
+    }
+  }
+
+  async _handleGizmoDrag(gizmo, eventStream, initialEvent, options) {
+    if (gizmo.kind !== "marker-aim" && gizmo.kind !== "marker-ruler") {
+      await this._handleTunniGizmoDrag(gizmo, eventStream, initialEvent, options);
+      return;
+    }
+    this.gizmoReveal.setDragged(gizmo.key);
+    try {
+      await handleMarkerDrag({
+        sceneController: this.sceneController,
+        eventStream,
+        initialEvent,
+        markerId: gizmo.markerId,
+        endIndex: gizmo.endIndex,
+        ...(gizmo.kind === "marker-ruler"
+          ? { extraLines: rulerExtraLinesFor(this.editor, this.sceneController) }
+          : { aimNow: true }),
+      });
+    } finally {
+      this.gizmoReveal.setDragged(null);
+    }
+  }
+
+  async _handleTunniGizmoDrag(
+    gizmo,
+    eventStream,
+    initialEvent,
+    { dragConfirmed = false } = {}
+  ) {
+    const sceneController = this.sceneController;
+    const equalize = initialEvent.ctrlKey && initialEvent.shiftKey;
+    if (gizmo.kind === "generated" && initialEvent.detail >= 2) {
+      await handleGeneratedTunniCommand({
+        sceneController,
+        gizmoHit: gizmo,
+        command: "reset",
+      });
+      return;
+    }
+    if (gizmo.kind === "ribbon" && gizmo.type === "tunni" && equalize) {
+      await equalizeRibbonTunniTensions({ sceneController, tunniHit: gizmo });
+      return;
+    }
+    if (gizmo.kind === "basic" && gizmo.type === "curvature" && equalize) {
+      await equalizeSegmentDistances(
+        gizmo.segment,
+        gizmo.segment.points.map(({ x, y }) => ({ x, y })),
+        sceneController
+      );
+      return;
+    }
+    // Equalizing keeps the selection; otherwise select the owner.
+    this._selectTunniGizmoOwner(gizmo);
+    // Curvature gizmos engage on drag; a click selects the segment, Ctrl+Shift+click on a generated one equalizes.
+    if (
+      CURVATURE_GIZMO_TYPES.has(gizmo.type) &&
+      !dragConfirmed &&
+      !(await shouldInitiateDrag(eventStream, initialEvent))
+    ) {
+      if (equalize && gizmo.kind === "generated") {
+        await handleGeneratedTunniCommand({
+          sceneController,
+          gizmoHit: gizmo,
+          command: "equalize",
+        });
+      } else {
+        this._selectTunniGizmoOwner(gizmo, { basic: true });
+      }
+      return;
+    }
+    this.gizmoReveal.setDragged(gizmo.key);
+    if (gizmo.kind === "generated") {
+      // Re-read from live geometry each frame, even with the label layer off.
+      this.sceneModel.generatedCurvatureDragTarget =
+        gizmo.type === "generated-curvature"
+          ? makeGeneratedCurvatureDragTarget(gizmo)
+          : null;
+      try {
+        await handleGeneratedTunniDrag({
+          sceneController,
+          eventStream,
+          initialEvent,
+          gizmoHit: gizmo,
+        });
+      } finally {
+        this.sceneModel.generatedCurvatureDragTarget = null;
+        this.gizmoReveal.setDragged(null);
+      }
+      return;
+    }
+
+    if (gizmo.kind === "ribbon") {
+      this.sceneModel.tunniDragTarget = makeRibbonTunniDragTarget(gizmo);
+      try {
+        await handleRibbonTunniDrag({
+          sceneController,
+          eventStream,
+          initialEvent,
+          tunniHit: gizmo,
+        });
+      } finally {
+        this.sceneModel.tunniDragTarget = null;
+        this.gizmoReveal.setDragged(null);
+      }
+      return;
+    }
+
+    this.sceneModel.tunniDragTarget = makePathTunniDragTarget(gizmo);
+    try {
+      await handleTunniDrag({ sceneController, eventStream, initialEvent, gizmo });
+    } finally {
+      this.sceneModel.tunniDragTarget = null;
+      this.gizmoReveal.setDragged(null);
     }
   }
 
@@ -139,24 +551,77 @@ export class PointerTool extends BaseTool {
   setCursor(cursor = undefined) {
     if (cursor) {
       this.canvasController.canvas.style.cursor = cursor;
-    } else if (
-      this.sceneController.hoverSelection?.size ||
-      this.sceneController.hoverPathHit
-    ) {
-      this.canvasController.canvas.style.cursor = "pointer";
     } else {
-      this.canvasController.canvas.style.cursor = "default";
+      // The layer check applies only to hover.
+      if (
+        this.sceneController.hoverSelection?.size ||
+        this.sceneController.hoverPathHit
+      ) {
+        this.canvasController.canvas.style.cursor = "pointer";
+      } else {
+        this.canvasController.canvas.style.cursor = "default";
+      }
     }
   }
 
   async handleDrag(eventStream, initialEvent) {
+    if (this.measureInteraction.isActive) {
+      return;
+    }
+    // A hover may have set the preview before X or C.
+    if (this.sceneModel.pathInsertHandles && !this._ordinaryAltKey(initialEvent)) {
+      this.sceneModel.pathInsertHandles = null;
+    }
     if (this.sceneModel.pathInsertHandles) {
       await this.editor.getPenTool().handleInsertHandles();
       return;
     }
+    if (this.sceneModel.ribbonInsertHandles) {
+      delete this.sceneModel.ribbonInsertHandles;
+      const ribbonPen = this.editor.tools["ribbon-pen-tool"];
+      const centerlineHit = this._ordinaryAltKey(initialEvent)
+        ? ribbonPen._hitTestRibbonCenterline(initialEvent)
+        : null;
+      if (centerlineHit?.isLineSegment) {
+        await ribbonPen._handleInsertRibbonHandles(centerlineHit);
+        return;
+      }
+    }
 
     const sceneController = this.sceneController;
     const initialSelection = sceneController.selection;
+    const point = sceneController.localPoint(initialEvent);
+    const size = sceneController.mouseClickMargin;
+    const positionedGlyph = sceneController.sceneModel.getSelectedPositionedGlyph();
+    // Only shown gizmos are reachable; ribbon points under the pointer win.
+    const gizmo = positionedGlyph
+      ? this._findGizmo(
+          point,
+          GIZMO_TUNING.clickRadius * sceneController.onePixelUnit,
+          positionedGlyph
+        )
+      : null;
+    // Only generated gizmos handle double-click (reset); others pass it to the segment below.
+    const passesDoubleClick =
+      gizmo?.kind !== "generated" &&
+      (initialEvent.detail >= 2 || initialEvent.myTapCount == 2);
+    // Ribbon points outrank gizmos: a generated gizmo can sit on one.
+    const gizmoTakesPress =
+      gizmo &&
+      this.gizmoReveal.isArmed(gizmo.key) &&
+      !this._ribbonPointUnder(point, size);
+    // A second press soon after a click counts as a double-click; only a stationary one selects the segment.
+    let dragConfirmed = false;
+    if (gizmoTakesPress && passesDoubleClick) {
+      dragConfirmed = await shouldInitiateDrag(eventStream, initialEvent);
+    }
+    if (gizmoTakesPress && (!passesDoubleClick || dragConfirmed)) {
+      await this._handleGizmoDrag(gizmo, eventStream, initialEvent, {
+        dragConfirmed,
+      });
+      return;
+    }
+
     const resizeHandle = this.getResizeHandle(initialEvent, initialSelection);
     const rotationHandle = this.getRotationHandle(initialEvent, initialSelection);
     if (resizeHandle || rotationHandle) {
@@ -173,26 +638,81 @@ export class PointerTool extends BaseTool {
       return;
     }
 
-    const point = sceneController.localPoint(initialEvent);
-    const size = sceneController.mouseClickMargin;
-    const { selection, pathHit } = this.sceneModel.selectionAtPoint(
+    const { selection, pathHit, isSegment } = this.sceneModel.selectionAtPoint(
       point,
       size,
       sceneController.selection,
       sceneController.hoverSelection,
-      initialEvent.altKey
+      this._ordinaryAltKey(initialEvent)
     );
     let initialClickedPointIndex;
+    let initialClickedRibbonPointKey;
+    let initialClickedRibbonEdgePointKey;
+    let initialClickedGeneratedKey;
     if (!pathHit) {
-      const { point: pointIndices } = parseSelection(selection);
+      const {
+        point: pointIndices,
+        ribbonPoint,
+        ribbonEdgePoint,
+        editableGeneratedPoint,
+        editableGeneratedHandle,
+      } = parseSelection(selection);
       if (pointIndices?.length) {
         initialClickedPointIndex = pointIndices[0];
+      }
+      if (ribbonPoint?.length) {
+        const [contourId, pointId] = ribbonPoint[0].split("/").map(Number);
+        initialClickedRibbonPointKey = makeRibbonPointKey(contourId, pointId);
+      }
+      if (ribbonEdgePoint?.length) {
+        initialClickedRibbonEdgePointKey = `ribbonEdgePoint/${ribbonEdgePoint[0]}`;
+      }
+      if (editableGeneratedPoint?.length) {
+        initialClickedGeneratedKey = `editableGeneratedPoint/${editableGeneratedPoint[0]}`;
+      } else if (editableGeneratedHandle?.length) {
+        initialClickedGeneratedKey = `editableGeneratedHandle/${editableGeneratedHandle[0]}`;
       }
     }
     if (initialEvent.detail == 2 || initialEvent.myTapCount == 2) {
       initialEvent.preventDefault(); // don't let our dbl click propagate to other elements
       eventStream.done();
       await this.handleDoubleClick(selection, point, initialEvent);
+      return;
+    }
+
+    // Marker grips start marker drags (marker-editing.js).
+    const clickedMarker = parseSelection(selection).marker || [];
+    const clickedMarkerEnd = parseSelection(selection).markerEnd || [];
+    if (clickedMarker.length || clickedMarkerEnd.length) {
+      const [markerId, endIndex] = clickedMarkerEnd.length
+        ? String(clickedMarkerEnd[0]).split("/")
+        : [String(clickedMarker[0]), undefined];
+      if (initialEvent.ctrlKey) {
+        eventStream.done();
+        const positionedGlyph = sceneController.sceneModel.getSelectedPositionedGlyph();
+        if (positionedGlyph) {
+          await unaimMarker(
+            sceneController,
+            markerId,
+            positionedGlyph.glyph.flattenedPath
+          );
+        }
+        return;
+      }
+      if (await shouldInitiateDrag(eventStream, initialEvent)) {
+        await handleMarkerDrag({
+          sceneController,
+          eventStream,
+          initialEvent,
+          markerId,
+          endIndex:
+            endIndex === undefined || isNaN(Number(endIndex))
+              ? endIndex
+              : parseInt(endIndex, 10),
+          // Takes its angle as the ruler tool does, side bearings included.
+          extraLines: rulerExtraLinesFor(this.editor, sceneController),
+        });
+      }
       return;
     }
 
@@ -205,13 +725,29 @@ export class PointerTool extends BaseTool {
     let initiateDrag = false;
     let initiateRectSelect = false;
 
-    const modeFunc = getSelectModeFunction(event);
-    const newSelection = modeFunc(sceneController.selection, selection);
+    const modeFunc = getSelectModeFunction(initialEvent);
+    const newSelection =
+      isSegment && modeFunc === symmetricDifference
+        ? toggleSegmentSelection(sceneController.selection, selection)
+        : modeFunc(sceneController.selection, selection);
     const cleanSel = selection;
-    if (
+    // Under Shift+Z, Shift means turn; an unselected handle is selected only for its drag.
+    const turnsHandle =
+      initialEvent.shiftKey &&
+      this.tangentEdgePointMode &&
+      !!parseSelection(selection).editableGeneratedHandle?.length;
+    const selectionToRestore =
+      turnsHandle && !isSuperset(sceneController.selection, cleanSel)
+        ? sceneController.selection
+        : null;
+    // Alt does not reselect (Alt-drag moves the selection), except on a component's tCenter. Shift+Alt does not toggle.
+    if (turnsHandle) {
+      if (selectionToRestore) {
+        sceneController.selection = cleanSel;
+      }
+    } else if (
       !selection.size ||
-      event.shiftKey ||
-      event.altKey ||
+      (initialEvent.shiftKey && !this._ordinaryAltKey(initialEvent)) ||
       !isSuperset(sceneController.selection, cleanSel)
     ) {
       this._selectionBeforeSingleClick = sceneController.selection;
@@ -229,6 +765,9 @@ export class PointerTool extends BaseTool {
       if (!(await shouldInitiateDrag(eventStream, initialEvent))) {
         initiateRectSelect = false;
         initiateDrag = false;
+        if (selectionToRestore) {
+          sceneController.selection = selectionToRestore;
+        }
         if (!selection.size) {
           const selectedGlyph = this.sceneModel.glyphAtPoint(point);
           if (
@@ -249,8 +788,22 @@ export class PointerTool extends BaseTool {
     } else if (initiateDrag) {
       this.sceneController.sceneModel.initialClickedPointIndex =
         initialClickedPointIndex;
+      this.sceneController.sceneModel.initialClickedRibbonPointKey =
+        initialClickedRibbonPointKey;
+      this.sceneController.sceneModel.initialClickedRibbonEdgePointKey =
+        initialClickedRibbonEdgePointKey;
+      this.sceneController.sceneModel.initialClickedGeneratedKey =
+        initialClickedGeneratedKey;
       const result = await this.handleDragSelection(eventStream, initialEvent);
       delete this.sceneController.sceneModel.initialClickedPointIndex;
+      delete this.sceneController.sceneModel.initialClickedRibbonPointKey;
+      delete this.sceneController.sceneModel.initialClickedRibbonEdgePointKey;
+      delete this.sceneController.sceneModel.initialClickedGeneratedKey;
+      delete this.sceneController.sceneModel.ribbonDragBehaviorName;
+      delete this.sceneController.sceneModel.baseExpandGhostPath;
+      if (selectionToRestore) {
+        sceneController.selection = selectionToRestore;
+      }
       return result;
     }
   }
@@ -269,6 +822,54 @@ export class PointerTool extends BaseTool {
       }
     } else {
       const instance = this.sceneModel.getSelectedPositionedGlyph().glyph.instance;
+      const clickedSelection = parseSelection(selection || []);
+      const doomedMarkers = [
+        ...(clickedSelection.marker || []).map(String),
+        ...(clickedSelection.markerEnd || []).map((key) => String(key).split("/")[0]),
+      ];
+      if (doomedMarkers.length) {
+        await deleteMarkers(sceneController, doomedMarkers);
+        return;
+      }
+      if (clickedSelection.editableGeneratedHandle?.length) {
+        await this.handleEditableGeneratedHandlesDoubleClick(selection);
+        return;
+      }
+      if (clickedSelection.ribbonEdgePoint?.length) {
+        await this.handleRibbonEdgePointsDoubleClick(selection);
+        return;
+      }
+      if (hasRibbonPointSelection(sceneController.selection)) {
+        // Double-click on the centerline selects the contour; on a point toggles smooth.
+        const size = sceneController.mouseClickMargin;
+        const directPointHit = this.sceneModel.ribbonPointAtPoint(point, size);
+        if (!directPointHit.size) {
+          const segmentHit = this.sceneModel.ribbonSegmentSelectionAtPoint(point, size);
+          if (segmentHit.size) {
+            const ribbonData = this.sceneModel._getEditLayerRibbonData(
+              this.sceneModel.getSelectedPositionedGlyph()
+            );
+            const newSelection = new Set();
+            for (const key of segmentHit) {
+              const { contourId } = parseRibbonPointKey(key);
+              const contour = ribbonData?.contours?.find(
+                (candidate) => candidate.id === contourId
+              );
+              for (const contourPoint of contour?.points || []) {
+                if (!contourPoint.type) {
+                  newSelection.add(makeRibbonPointKey(contourId, contourPoint.id));
+                }
+              }
+            }
+            if (newSelection.size) {
+              this._selectionBeforeSingleClick = undefined;
+              sceneController.selection = newSelection;
+              return;
+            }
+          }
+        }
+        await this.handleRibbonPointsDoubleClick();
+      }
       const {
         point: pointIndices,
         component: componentIndices,
@@ -316,6 +917,47 @@ export class PointerTool extends BaseTool {
         sceneController.selection = modeFunc(selection, newSelection);
       }
     }
+  }
+
+  async handleRibbonPointsDoubleClick() {
+    const selection = this.sceneController.selection;
+    await this.sceneController.editLayersAndRecordChanges((layerGlyphs) => {
+      for (const layerGlyph of Object.values(layerGlyphs)) {
+        toggleRibbonSmooth(layerGlyph, selection);
+      }
+      return translate("edit-tools-pointer.undo.toggle-smooth");
+    });
+  }
+
+  // Double-click resets a generated handle, like the panel.
+  async handleEditableGeneratedHandlesDoubleClick(selection) {
+    for (const key of parseSelection(selection).editableGeneratedHandle || []) {
+      const handle = parseEditableGeneratedHandleKey(`editableGeneratedHandle/${key}`);
+      await resetPanelGeneratedHandle(
+        this.sceneController,
+        {
+          ...handle,
+          contourId: Number(handle.contourId),
+          pointId: Number(handle.pointId),
+        },
+        translate("sidebar.ribbon-parameters.undo.reset-this-handle")
+      );
+    }
+    this.sceneController.selection = new Set(selection);
+  }
+
+  async handleRibbonEdgePointsDoubleClick(selection) {
+    const edgePoints = (parseSelection(selection).ribbonEdgePoint || []).map((key) => {
+      const [contourId, pointId, side] = `${key}`.split("/");
+      return { contourId: Number(contourId), pointId: Number(pointId), side };
+    });
+    await resetPanelEdgePoints(
+      this.sceneController,
+      edgePoints,
+      { part: "slide" },
+      translate("sidebar.ribbon-parameters.undo.reset-slide")
+    );
+    this.sceneController.selection = new Set(selection);
   }
 
   async handlePointsDoubleClick(pointIndices) {
@@ -367,54 +1009,298 @@ export class PointerTool extends BaseTool {
     const sceneController = this.sceneController;
     await sceneController.editGlyph(async (sendIncrementalChange, glyph) => {
       const initialPoint = sceneController.selectedGlyphPoint(initialEvent);
-      let behaviorName = getBehaviorName(initialEvent);
+      const targetKinds = getSelectionTargetKinds(sceneController.selection);
+      // Read once; each layer's ribbon entry resolves ids against it by structural ordinal.
+      const editingLayers = sceneController.getEditingLayerFromGlyphLayers(
+        glyph.layers
+      );
+      const editLayerName = sceneController.sceneSettings.editLayerName;
+      const editLayerGlyph =
+        editingLayers[editLayerName] || Object.values(editingLayers)[0];
+      const referenceRibbonData = getRibbonData(editLayerGlyph);
+      const getRealtimeModifiers = () => ({
+        fixedEdgePointMode: this.fixedEdgePointMode,
+        fixedEdgePointCompressMode: this.fixedEdgePointCompressMode,
+        tangentEdgePointMode: this.tangentEdgePointMode,
+        tensionAwareMode: this.tensionAwareMode,
+        independentEdgePointMode: this.independentEdgePointMode,
+        powerTensionAwareMode: this.powerTensionAwareMode,
+        pointSlideMode: this.pointSlideMode,
+        handleLengthMode: this.handleLengthMode,
+      });
+      const getSelectionBehaviorName = (rawEvent) => {
+        const tensionAwareName = getTensionAwareBehaviorName(
+          getRealtimeModifiers(),
+          targetKinds,
+          rawEvent
+        );
+        if (tensionAwareName) return tensionAwareName;
+        // Under X or C, Alt belongs to the proportional drag.
+        const event = this._withOrdinaryAltKey(rawEvent);
+        return getOrdinaryBehaviorName(event);
+      };
+      const getOrdinaryBehaviorName = (event) =>
+        getRibbonModifierBehaviorName(event, getRealtimeModifiers(), targetKinds) ||
+        getPointSlideBehaviorName(
+          getRealtimeModifiers(),
+          targetKinds,
+          sceneController.selection,
+          editLayerGlyph,
+          {
+            isGeneratedContour: (contourIndex) =>
+              this.sceneModel.isGeneratedPathContour(contourIndex),
+          }
+        ) ||
+        getHandleLengthBehaviorName(
+          getRealtimeModifiers(),
+          targetKinds,
+          sceneController.selection,
+          editLayerGlyph,
+          {
+            isGeneratedContour: (contourIndex) =>
+              this.sceneModel.isGeneratedPathContour(contourIndex),
+          }
+        ) ||
+        getBaseExpandBehaviorName(
+          getRealtimeModifiers(),
+          targetKinds,
+          sceneController.selection
+        ) ||
+        (hasEdgePointLikeSelection(sceneController.selection)
+          ? getRibbonEdgePointBehaviorName(event, getRealtimeModifiers())
+          : hasEditableGeneratedHandleSelection(sceneController.selection)
+            ? getGeneratedHandleBehaviorName(event, getRealtimeModifiers())
+            : getBehaviorName(event));
+      let behaviorName = getSelectionBehaviorName(initialEvent);
+      // Published for drag readouts, updated on every change, so mid-drag Z reaches the next frame.
+      sceneController.sceneModel.ribbonDragBehaviorName = behaviorName;
 
-      const layerInfo = Object.entries(
-        sceneController.getEditingLayerFromGlyphLayers(glyph.layers)
-      ).map(([layerName, layerGlyph]) => {
-        const behaviorFactory = new EditBehaviorFactory(
+      // A base curve has no centerline, so its mousedown shape is drawn as a ghost (edit layer only).
+      const publishGhost = (name) => {
+        sceneController.sceneModel.baseExpandGhostPath =
+          name === BASE_EXPAND_BEHAVIOR_NAME
+            ? layerInfo[0]?.layerGlyph?.path?.copy()
+            : undefined;
+      };
+
+      // Carries the edit layer's side and parameter to every layer; reset when the behavior changes.
+      let pointSlideSession = {};
+      const makeRibbonTargetEntries = (layerGlyph, name, isPrimary = false) => {
+        if (name === POINT_SLIDE_BEHAVIOR_NAME) {
+          return createPointSlideTargetEntries(layerGlyph, sceneController.selection, {
+            isGeneratedContour: (contourIndex) =>
+              this.sceneModel.isGeneratedPathContour(contourIndex),
+            referenceRibbonData,
+            initialPointer: initialPoint,
+            isPrimary,
+            session: pointSlideSession,
+          });
+        }
+        if (name === HANDLE_LENGTH_BEHAVIOR_NAME) {
+          return createHandleLengthTargetEntries(
+            layerGlyph,
+            sceneController.selection,
+            {
+              isGeneratedContour: (contourIndex) =>
+                this.sceneModel.isGeneratedPathContour(contourIndex),
+              referenceRibbonData,
+            }
+          );
+        }
+        if (isPathTensionAwareBehaviorName(name)) {
+          return createTensionAwareTargetEntries(
+            layerGlyph,
+            sceneController.selection,
+            name,
+            {
+              isGeneratedContour: (contourIndex) =>
+                this.sceneModel.isGeneratedPathContour(contourIndex),
+              scalingEditBehavior: this.scalingEditBehavior,
+            }
+          );
+        }
+        if (isRibbonTensionAwareBehaviorName(name)) {
+          const entry = makeRibbonTensionAwareTargetEntry(
+            layerGlyph,
+            sceneController.selection,
+            referenceRibbonData,
+            name
+          );
+          return entry ? [entry] : [];
+        }
+        if (name === BASE_EXPAND_BEHAVIOR_NAME) {
+          return createBaseExpandTargetEntries(
+            layerGlyph,
+            sceneController.selection,
+            sceneController.sceneModel.initialClickedPointIndex,
+            {
+              isGeneratedContour: (contourIndex) =>
+                this.sceneModel.isGeneratedPathContour(contourIndex),
+            }
+          );
+        }
+        const modifierOptions = makeRibbonModifierOptions(name, {
+          referenceRibbonData,
+          clickedRibbonPointKey:
+            sceneController.sceneModel.initialClickedRibbonPointKey,
+        });
+        if (hasEditableGeneratedHandleSelection(sceneController.selection)) {
+          // Generated handles are adjustable only with Z (move) or Alt (equalize); a plain drag leaves them.
+          if (!isGeneratedHandleAdjustBehavior(name)) {
+            return [];
+          }
+          return createEditableGeneratedHandleTargetEntries(
+            layerGlyph,
+            sceneController.selection,
+            name,
+            modifierOptions
+          );
+        }
+        // Before the edge point branch: this modifier pair routes edge points to the ribbon point.
+        if (
+          hasEdgePointLikeSelection(sceneController.selection) &&
+          !isFixedEdgePointBehaviorName(name)
+        ) {
+          const targetEntries = [];
+          targetEntries.push(
+            ...createRibbonEdgePointTargetEntries(
+              layerGlyph,
+              sceneController.selection,
+              name,
+              {
+                ...modifierOptions,
+                constrainMode: this.tangentEdgePointMode ? "tangent" : null,
+                clickedEdgePointKey:
+                  sceneController.sceneModel.initialClickedRibbonEdgePointKey,
+              }
+            )
+          );
+          targetEntries.push(
+            ...createEditableGeneratedPointTargetEntries(
+              layerGlyph,
+              sceneController.selection,
+              name,
+              {
+                ...modifierOptions,
+                constrainMode: this.tangentEdgePointMode ? "tangent" : null,
+              }
+            )
+          );
+          return targetEntries;
+        }
+        const entry = makeRibbonPointTargetEntry(
           layerGlyph,
           sceneController.selection,
-          this.scalingEditBehavior
+          name,
+          referenceRibbonData,
+          modifierOptions
         );
-        return {
-          layerName,
-          layerGlyph,
-          changePath: ["layers", layerName, "glyph"],
-          pathPrefix: [],
-          connectDetector: sceneController.getPathConnectDetector(layerGlyph.path),
-          shouldConnect: false,
-          behaviorFactory,
-          editBehavior: behaviorFactory.getBehavior(behaviorName),
-        };
-      });
+        return entry ? [entry] : [];
+      };
+
+      const layerInfo = Object.entries(editingLayers).map(
+        ([layerName, layerGlyph], layerIndex) => {
+          const behaviorFactory = new EditBehaviorFactory(
+            layerGlyph,
+            sceneController.selection,
+            this.scalingEditBehavior,
+            {
+              targetEntries: makeRibbonTargetEntries(
+                layerGlyph,
+                behaviorName,
+                layerIndex === 0
+              ),
+            }
+          );
+          return {
+            layerName,
+            layerGlyph,
+            changePath: ["layers", layerName, "glyph"],
+            pathPrefix: [],
+            connectDetector: sceneController.getPathConnectDetector(layerGlyph.path),
+            shouldConnect: false,
+            behaviorFactory,
+            editBehavior: behaviorFactory.getBehavior(behaviorName),
+          };
+        }
+      );
 
       assert(layerInfo.length >= 1, "no layer to edit");
 
       layerInfo[0].isPrimaryLayer = true;
+      publishGhost(behaviorName);
+
+      // Snapping resolves positions, the drag applies a delta: the session corrects it once.
+      const snapStartPositions = draggedSnapPositions(
+        sceneController,
+        layerInfo[0].layerGlyph
+      );
+      const snapSession = new SnappingSession(sceneController, {
+        excludePointIndices: selectedPointIndices(sceneController),
+      });
+      const cornersOnly = draggedPointsAreCorners(
+        sceneController,
+        layerInfo[0].layerGlyph
+      );
 
       this.sceneController.scrollAdjustBehavior = "pin-glyph-origin";
       let editChange;
 
       for await (const event of eventStream) {
-        const newEditBehaviorName = getBehaviorName(event);
+        const newEditBehaviorName = getSelectionBehaviorName(event);
         if (behaviorName !== newEditBehaviorName) {
           // Behavior changed, undo current changes
           behaviorName = newEditBehaviorName;
+          sceneController.sceneModel.ribbonDragBehaviorName = behaviorName;
+          pointSlideSession = {};
           const rollbackChanges = [];
           for (const layer of layerInfo) {
             applyChange(layer.layerGlyph, layer.editBehavior.rollbackChange);
             rollbackChanges.push(
               consolidateChanges(layer.editBehavior.rollbackChange, layer.changePath)
             );
+            // Ribbon entries bind their behavior at construction, so the factory is rebuilt.
+            layer.behaviorFactory = new EditBehaviorFactory(
+              layer.layerGlyph,
+              sceneController.selection,
+              this.scalingEditBehavior,
+              {
+                targetEntries: makeRibbonTargetEntries(
+                  layer.layerGlyph,
+                  behaviorName,
+                  layer.isPrimaryLayer
+                ),
+              }
+            );
             layer.editBehavior = layer.behaviorFactory.getBehavior(behaviorName);
           }
+          publishGhost(behaviorName);
           await sendIncrementalChange(consolidateChanges(rollbackChanges));
         }
         const currentPoint = sceneController.selectedGlyphPoint(event);
-        const delta = {
+        const rawDelta = {
           x: currentPoint.x - initialPoint.x,
           y: currentPoint.y - initialPoint.y,
+        };
+        // Shift is a held line the magnet cannot overrule; under Shift+Z on a generated handle it means turn instead.
+        const constraint =
+          event.shiftKey && behaviorName !== "generated-handle-turn"
+            ? constraintLineForDelta(rawDelta, snapStartPositions[0], {
+                orthogonal: behaviorName === "alternate-constrain",
+              })
+            : null;
+        const snapPolicy = dragSnapPolicy(event, this, { cornersOnly });
+        snapSession.suppressed = snapPolicy.suppressed;
+        snapSession.only = snapPolicy.only;
+        const wouldBe = landedSnapAnchors(snapStartPositions, rawDelta, (probeDelta) =>
+          layerInfo[0].editBehavior.pointPositionsForDelta(probeDelta)
+        );
+        const correction = snapSession.resolveSet(wouldBe, currentPoint, {
+          constraint,
+        });
+        const delta = {
+          x: rawDelta.x + correction.x,
+          y: rawDelta.y + correction.y,
         };
 
         const deepEditChanges = [];
@@ -431,6 +1317,8 @@ export class PointerTool extends BaseTool {
 
         await sendIncrementalChange(editChange, true); // true: "may drop"
       }
+      snapSession.end();
+
       let changes = ChangeCollector.fromChanges(
         editChange,
         consolidateChanges(
@@ -530,13 +1418,30 @@ export class PointerTool extends BaseTool {
     await sceneController.editGlyph(async (sendIncrementalChange, glyph) => {
       const initialPoint = sceneController.selectedGlyphPoint(initialEvent);
 
-      const layerInfo = Object.entries(
-        sceneController.getEditingLayerFromGlyphLayers(glyph.layers)
-      ).map(([layerName, layerGlyph]) => {
+      // Ribbon points transform through the drag's target entry; edge point and generated entries have no transform semantics.
+      const editingLayers = sceneController.getEditingLayerFromGlyphLayers(
+        glyph.layers
+      );
+      const editLayerName = sceneController.sceneSettings.editLayerName;
+      const referenceRibbonData = getRibbonData(
+        editingLayers[editLayerName] || Object.values(editingLayers)[0]
+      );
+
+      const layerInfo = Object.entries(editingLayers).map(([layerName, layerGlyph]) => {
+        const ribbonEntry = makeRibbonPointTargetEntry(
+          layerGlyph,
+          sceneController.selection,
+          "default",
+          referenceRibbonData,
+          makeRibbonModifierOptions("default", { referenceRibbonData })
+        );
         const behaviorFactory = new EditBehaviorFactory(
           layerGlyph,
           sceneController.selection,
-          this.scalingEditBehavior
+          this.scalingEditBehavior,
+          {
+            targetEntries: ribbonEntry ? [ribbonEntry] : [],
+          }
         );
         const layerBounds = (
           staticGlyphControllers[layerName] || glyphController
@@ -713,6 +1618,26 @@ export class PointerTool extends BaseTool {
   }
 
   handleKeyDown(event) {
+    if (this.measureInteraction.handleKeyDown(event)) {
+      return;
+    }
+    // Alt must not reach the browser while a mode key is held; see `makeHoldKeyRelease`.
+    if (
+      event.key === "Alt" &&
+      (this._realtimeModifierKeyUpHandlers.size || this._altBelongsToTensionAware())
+    ) {
+      event.preventDefault();
+      return;
+    }
+    if (this._handleRealtimeModifierKeyDown(event)) {
+      event.preventDefault();
+      return;
+    }
+    // Snap mode keys come from the base class.
+    if (super.handleKeyDown(event)) {
+      event.preventDefault();
+      return;
+    }
     if (event.key !== "Tab" || !this.sceneSettings.selectedGlyph?.isEditing) {
       return;
     }
@@ -768,15 +1693,145 @@ export class PointerTool extends BaseTool {
     this.sceneSettings.selection = new Set([`${selectionType}/${newIndex}`]);
   }
 
+  // While X or C is held, Alt means nothing else.
+  _altBelongsToTensionAware() {
+    return this.tensionAwareMode || this.powerTensionAwareMode;
+  }
+
+  _ordinaryAltKey(event) {
+    return !!event?.altKey && !this._altBelongsToTensionAware();
+  }
+
+  // The event as the ordinary rules should read it; methods stay bound to the real event.
+  _withOrdinaryAltKey(event) {
+    if (!event?.altKey || !this._altBelongsToTensionAware()) return event;
+    return new Proxy(event, {
+      get(target, property) {
+        if (property === "altKey") return false;
+        const value = Reflect.get(target, property);
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    });
+  }
+
+  _handleRealtimeModifierKeyDown(event) {
+    const modifier = REALTIME_MODIFIER_ACTIONS.find((modifier) =>
+      matchesRealtimeModifierKey(modifier, event)
+    );
+    if (!modifier) {
+      return false;
+    }
+    if (!this[modifier.modeProperty]) {
+      this[modifier.modeProperty] = true;
+      if (modifier.acceptsAlt) {
+        // Alt now belongs to the drag; drop the handle insertion preview.
+        this.sceneModel.pathInsertHandles = null;
+        delete this.sceneModel.ribbonInsertHandles;
+      }
+      const isRelease = makeHoldKeyRelease(modifier.action, event);
+      const keyUpHandler = (e) => {
+        if (isRelease(e)) this._endRealtimeModifierMode(modifier.action);
+      };
+      this._realtimeModifierKeyUpHandlers.set(modifier.action, keyUpHandler);
+      window.addEventListener("keyup", keyUpHandler);
+      this._syncPointerModes();
+      if (!this._boundRealtimeModifierWindowBlur) {
+        this._boundRealtimeModifierWindowBlur = () =>
+          this._endAllRealtimeModifierModes();
+        window.addEventListener("blur", this._boundRealtimeModifierWindowBlur);
+      }
+      this.canvasController.requestUpdate();
+    }
+    return true;
+  }
+
+  _endRealtimeModifierMode(action) {
+    const modifier = REALTIME_MODIFIER_ACTIONS.find(
+      (modifier) => modifier.action === action
+    );
+    if (!modifier || !this[modifier.modeProperty]) {
+      return;
+    }
+    this[modifier.modeProperty] = false;
+    const keyUpHandler = this._realtimeModifierKeyUpHandlers.get(action);
+    if (keyUpHandler) {
+      window.removeEventListener("keyup", keyUpHandler);
+      this._realtimeModifierKeyUpHandlers.delete(action);
+    }
+    this._syncPointerModes();
+    this._removeRealtimeModifierBlurHandlerIfIdle();
+    this.canvasController.requestUpdate();
+  }
+
+  setLatchedPointerMode(property) {
+    const { latchedPointerMode: previous } = this.sceneModel;
+    if (
+      previous &&
+      !this._realtimeModifierKeyUpHandlers.has(
+        REALTIME_MODIFIER_ACTIONS.find((m) => m.modeProperty === previous).action
+      )
+    ) {
+      this[previous] = false;
+    }
+    this.sceneModel.latchedPointerMode = property;
+    this._syncPointerModes();
+    this.canvasController.requestUpdate();
+  }
+
+  _syncPointerModes() {
+    applyLatchedPointerMode(
+      this,
+      this.sceneModel.latchedPointerMode,
+      REALTIME_MODIFIER_ACTIONS.filter(({ action }) =>
+        this._realtimeModifierKeyUpHandlers.has(action)
+      ).map(({ modeProperty }) => modeProperty)
+    );
+    this.sceneController._dispatchEvent("pointerModesChanged");
+  }
+
+  _endAllRealtimeModifierModes() {
+    let changed = false;
+    for (const modifier of REALTIME_MODIFIER_ACTIONS) {
+      if (this[modifier.modeProperty]) {
+        this[modifier.modeProperty] = false;
+        changed = true;
+      }
+      const keyUpHandler = this._realtimeModifierKeyUpHandlers.get(modifier.action);
+      if (keyUpHandler) {
+        window.removeEventListener("keyup", keyUpHandler);
+      }
+    }
+    this._realtimeModifierKeyUpHandlers.clear();
+    this._syncPointerModes();
+    this._removeRealtimeModifierBlurHandlerIfIdle();
+    if (changed) {
+      this.canvasController.requestUpdate();
+    }
+  }
+
+  _removeRealtimeModifierBlurHandlerIfIdle() {
+    if (
+      this._boundRealtimeModifierWindowBlur &&
+      !this._realtimeModifierKeyUpHandlers.size
+    ) {
+      window.removeEventListener("blur", this._boundRealtimeModifierWindowBlur);
+      this._boundRealtimeModifierWindowBlur = null;
+    }
+  }
+
   activate() {
     super.activate();
     this.sceneController.sceneModel.showTransformSelection = true;
+    this._syncPointerModes();
     this.canvasController.requestUpdate();
   }
 
   deactivate() {
     super.deactivate();
     this.sceneController.sceneModel.showTransformSelection = false;
+    // Previews must not outlive the tool.
+    this.sceneModel.pathInsertHandles = null;
+    delete this.sceneModel.ribbonInsertHandles;
     this.canvasController.requestUpdate();
   }
 }
@@ -795,16 +1850,117 @@ function getBehaviorName(event) {
   return behaviorNames[boolInt(event.shiftKey) + 2 * boolInt(event.altKey)];
 }
 
+function hasRibbonEdgePointSelection(selection) {
+  return !!parseSelection([...selection]).ribbonEdgePoint?.length;
+}
+
+function hasEditableGeneratedPointSelection(selection) {
+  return !!parseSelection([...selection]).editableGeneratedPoint?.length;
+}
+
+function hasEditableGeneratedHandleSelection(selection) {
+  return !!parseSelection([...selection]).editableGeneratedHandle?.length;
+}
+
+// Generated handles move only with Z (move), Alt (equalize) or Shift+Z (turn, at corners and terminals). Z in the name rebuilds the behavior mid-drag.
+function getGeneratedHandleBehaviorName(event, modifiers = {}) {
+  if (event?.shiftKey && modifiers.tangentEdgePointMode) {
+    return "generated-handle-turn";
+  }
+  if (event?.altKey) {
+    return getBehaviorName(event);
+  }
+  return modifiers.tangentEdgePointMode
+    ? "generated-handle-move"
+    : "generated-handle-default";
+}
+
+function isGeneratedHandleAdjustBehavior(name) {
+  return (
+    name === "generated-handle-move" ||
+    name === "generated-handle-turn" ||
+    name === "alternate" ||
+    name === "alternate-constrain" ||
+    name?.startsWith("equalize") === true
+  );
+}
+
+// Path segments by their four point indices, ribbon segments by contour and endpoint ids; re-read live each frame.
+function makePathTunniDragTarget(gizmo) {
+  const indices = gizmo?.segment?.parentPointIndices;
+  return indices?.length === 4
+    ? { kind: "path", pointIndices: [...indices], gizmoKey: gizmo.key }
+    : null;
+}
+
+function makeRibbonTunniDragTarget(tunniHit) {
+  const contourId = tunniHit?.contourId;
+  const startPointId = tunniHit?.segment?.startPoint?.id;
+  const endPointId = tunniHit?.segment?.endPoint?.id;
+  if (contourId == null || startPointId == null || endPointId == null) {
+    return null;
+  }
+  return {
+    kind: "ribbon",
+    contourId,
+    startPointId,
+    endPointId,
+    gizmoKey: tunniHit.key,
+  };
+}
+
+// Addressed by path position so the readout uses live geometry.
+const CURVATURE_GIZMO_TYPES = new Set(["curvature", "tunni", "generated-curvature"]);
+
+function makeGeneratedCurvatureDragTarget(gizmoHit) {
+  const segment = gizmoHit?.segment;
+  if (!Number.isInteger(segment?.pathContourIndex)) {
+    return null;
+  }
+  return {
+    pathContourIndex: segment.pathContourIndex,
+    segmentIndex: segment.segmentIndex,
+  };
+}
+
+function hasEdgePointLikeSelection(selection) {
+  return (
+    hasRibbonEdgePointSelection(selection) ||
+    hasEditableGeneratedPointSelection(selection)
+  );
+}
+
 function replace(setA, setB) {
   return setB;
 }
 
+// Shift-click toggles a whole segment (a symmetric difference would drop a shared point).
+function toggleSegmentSelection(currentSelection, segmentSelection) {
+  return isSuperset(currentSelection, segmentSelection)
+    ? difference(currentSelection, segmentSelection)
+    : union(currentSelection, segmentSelection);
+}
+
+// Command adds to the selection on Mac only: on Windows Control is the coarse-grid modifier and Ctrl+Shift equalizes. Shift works on both.
+function extendsSelection(event) {
+  return isMac ? event.metaKey : false;
+}
+
+// Mode keys are not Shift; command keys must match menu shortcuts, and Alt too unless the mode reads it (`acceptsAlt`).
+function matchesRealtimeModifierKey({ action, acceptsAlt }, event) {
+  if (eventMatchesActionShortCut(action, event)) return true;
+  if (event.metaKey || event.ctrlKey) return false;
+  if (event.altKey && !acceptsAlt) return false;
+  if (!event.shiftKey && !event.altKey) return false;
+  return eventMatchesActionBaseKey(action, event);
+}
+
 function getSelectModeFunction(event) {
   return event.shiftKey
-    ? event[commandKeyProperty]
+    ? extendsSelection(event)
       ? difference
       : symmetricDifference
-    : event[commandKeyProperty]
+    : extendsSelection(event)
       ? union
       : replace;
 }
@@ -880,7 +2036,7 @@ registerVisualizationLayerDefinition({
 });
 
 export class PointerToolScale extends PointerTool {
-  iconPath = "/images/pointerscale.svg";
+  iconPath = "tool-pointer-scale";
   identifier = "pointer-tool-scale";
 
   get scalingEditBehavior() {

@@ -10,7 +10,10 @@ import {
   throttleCalls,
 } from "@fontra/core/utils.ts";
 import { GlyphSearchField } from "./glyph-search-field.js";
+import "./ui-handle.js";
 import { UIList } from "./ui-list.js";
+
+const MIN_LIST_HEIGHT = 60;
 
 export class GlyphSearchList extends SimpleElement {
   static styles = `
@@ -20,6 +23,28 @@ export class GlyphSearchList extends SimpleElement {
       grid-template-rows: auto 1fr;
       overflow: hidden;
       align-content: start;
+    }
+
+    :host([resizable]) {
+      gap: 6px;
+      grid-template-rows: auto auto;
+    }
+
+    :host([resizable]) ui-list {
+      height: var(--glyph-search-list-height, 240px);
+      padding-bottom: 8px;
+    }
+
+    .grip {
+      height: 0;
+      position: relative;
+    }
+
+    .grip > ui-handle {
+      position: absolute;
+      bottom: 0;
+      left: 50%;
+      transform: translateX(-50%);
     }
   `;
 
@@ -44,8 +69,8 @@ export class GlyphSearchList extends SimpleElement {
     const columnDescriptions = [
       {
         key: "char",
-        title: " ",
-        width: "1.8em",
+        title: "symbol",
+        width: "72px",
         cellFactory: (item, description) => {
           if (item.codePoints[0]) {
             return getCharFromCodePoint(item.codePoints[0]);
@@ -56,8 +81,8 @@ export class GlyphSearchList extends SimpleElement {
       },
       {
         key: "glyphName",
-        title: "glyph name",
-        width: "10em",
+        title: "name",
+        width: "72px",
         isIdentifierKey: true,
         get: (item) => item.glyphName,
         cellFactory: (item, description) => this._cellFactory(item, description),
@@ -70,6 +95,7 @@ export class GlyphSearchList extends SimpleElement {
       },
     ];
     const glyphNamesList = new UIList();
+    glyphNamesList.setAttribute("look", "select");
     glyphNamesList.appendStyle(`
       .dimmed {
         color: #999;
@@ -105,6 +131,37 @@ export class GlyphSearchList extends SimpleElement {
 
   focusSearchField() {
     this.searchField.focusSearchField();
+  }
+
+  // Fixed height with a resize handle, stored under `storageKey`.
+  makeResizable(storageKey) {
+    this.setAttribute("resizable", "");
+    const applyHeight = (height) =>
+      this.style.setProperty("--glyph-search-list-height", `${height}px`);
+    try {
+      const stored = parseInt(localStorage.getItem(storageKey));
+      if (Number.isFinite(stored)) {
+        applyHeight(Math.max(MIN_LIST_HEIGHT, stored));
+      }
+    } catch {}
+    let startHeight, height;
+    const handle = html.createDomElement("ui-handle");
+    handle.addEventListener("handle-drag-start", () => {
+      startHeight = this.glyphNamesList.getBoundingClientRect().height;
+    });
+    handle.addEventListener("handle-drag", (event) => {
+      height = Math.max(MIN_LIST_HEIGHT, startHeight + event.detail.dy);
+      applyHeight(height);
+    });
+    handle.addEventListener("handle-drag-end", () => {
+      if (height === undefined) {
+        return;
+      }
+      try {
+        localStorage.setItem(storageKey, height);
+      } catch {}
+    });
+    this.shadowRoot.appendChild(html.div({ class: "grip" }, [handle]));
   }
 
   update() {

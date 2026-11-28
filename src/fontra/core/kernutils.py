@@ -6,8 +6,6 @@ from typing import Any
 
 from fontTools.feaLib.error import FeatureLibError
 from fontTools.fontBuilder import FontBuilder
-from ufo2ft.featureWriters.kernFeatureWriter import unicodeBidiType
-from ufo2ft.util import classifyGlyphs
 
 from .classes import FontAxis, Kerning
 
@@ -109,6 +107,10 @@ def mergeKerning(kerningA: Kerning, kerningB: Kerning) -> Kerning:
 def classifyGlyphsByDirection(
     glyphMap: dict[str, list[int]], featureText: str, fontraAxes: list[FontAxis]
 ) -> tuple[set[str], set[str]]:
+    # Imported lazily: ufo2ft costs ~0.2 s per server start.
+    from ufo2ft.featureWriters.kernFeatureWriter import unicodeBidiType
+    from ufo2ft.util import classifyGlyphs
+
     cmap = {
         codePoint: glyphName
         for glyphName, codePoints in glyphMap.items()

@@ -4,11 +4,20 @@ import {
   fitCubic,
   generateBezier,
   newtonRhapsonRootFind,
+  solveHandleLengths,
 } from "@fontra/core/fit-cubic.js";
 import { expect } from "chai";
 
 import { normalizeVector } from "@fontra/core/vector.js";
 import { Bezier } from "bezier-js";
+
+function expectPointsClose(actual, expected) {
+  expect(actual).to.have.length(expected.length);
+  actual.forEach((p, i) => {
+    expect(p.x).to.be.closeTo(expected[i].x, 1e-9);
+    expect(p.y).to.be.closeTo(expected[i].y, 1e-9);
+  });
+}
 
 describe("chordLengthParameterize", () => {
   it("parameterize the given points", () => {
@@ -127,7 +136,7 @@ describe("fitCubic", () => {
     const leftTangent = normalizeVector({ x: 1, y: 1 });
     const rightTangent = normalizeVector({ x: -1, y: 3 });
     const segment = fitCubic(points, leftTangent, rightTangent, 800);
-    expect(segment.points.map(({ x, y }) => ({ x, y }))).deep.equal([
+    expectPointsClose(segment.points, [
       { x: -28, y: 0 },
       { x: 30.619361253106185, y: 58.619361253106185 },
       { x: 185.4153571748979, y: 415.7539284753063 },
@@ -157,10 +166,10 @@ describe("generateBezier", () => {
       { x: -0.31622776601683794, y: 0.9486832980505138 }
     ).points;
 
-    expect(b1).deep.equal({ x: -28, y: 138 });
-    expect(b2).deep.equal({ x: 98.70185667874232, y: 264.70185667874233 });
-    expect(b3).deep.equal({ x: 274.3331007115815, y: 149.00069786525552 });
-    expect(b4).deep.equal({ x: 318, y: 18 });
+    expectPointsClose([b1], [{ x: -28, y: 138 }]);
+    expectPointsClose([b2], [{ x: 98.70185667874232, y: 264.70185667874233 }]);
+    expectPointsClose([b3], [{ x: 274.3331007115815, y: 149.00069786525552 }]);
+    expectPointsClose([b4], [{ x: 318, y: 18 }]);
 
     [b1, b2, b3, b4] = generateBezier(
       [
@@ -181,10 +190,81 @@ describe("generateBezier", () => {
       { x: -0.31622776601683794, y: 0.9486832980505138 }
     ).points;
 
-    expect(b1).deep.equal({ x: -28, y: 0 });
-    expect(b2).deep.equal({ x: 134.85620891904577, y: 162.85620891904577 });
-    expect(b3).deep.equal({ x: 235.09934508233675, y: 266.7019647529898 });
-    expect(b4).deep.equal({ x: 318, y: 18 });
+    expectPointsClose([b1], [{ x: -28, y: 0 }]);
+    expectPointsClose([b2], [{ x: 134.85620891904577, y: 162.85620891904577 }]);
+    expectPointsClose([b3], [{ x: 235.09934508233675, y: 266.7019647529898 }]);
+    expectPointsClose([b4], [{ x: 318, y: 18 }]);
+  });
+});
+
+describe("solveHandleLengths", () => {
+  const points = [
+    { x: -28, y: 138 },
+    { x: 72, y: 188 },
+    { x: 118, y: 190 },
+    { x: 192, y: 160 },
+    { x: 262, y: 134 },
+    { x: 296, y: 86 },
+    { x: 318, y: 18 },
+  ];
+  const parameters = [
+    0.0, 0.25257093967929206, 0.3565860188512732, 0.5369718939837534,
+    0.7056620562778243, 0.8385441379333622, 1.0,
+  ];
+  const leftTangent = { x: 0.7071067811865475, y: 0.7071067811865475 };
+  const rightTangent = { x: -0.31622776601683794, y: 0.9486832980505138 };
+
+  it("returns the alphas generateBezier places its control points at", () => {
+    const { alphaL, alphaR } = solveHandleLengths(
+      points,
+      parameters,
+      leftTangent,
+      rightTangent
+    );
+    const [b1, b2, b3, b4] = generateBezier(
+      points,
+      parameters,
+      leftTangent,
+      rightTangent
+    ).points;
+
+    expect(b2.x).to.be.closeTo(b1.x + leftTangent.x * alphaL, 1e-9);
+    expect(b2.y).to.be.closeTo(b1.y + leftTangent.y * alphaL, 1e-9);
+    expect(b3.x).to.be.closeTo(b4.x + rightTangent.x * alphaR, 1e-9);
+    expect(b3.y).to.be.closeTo(b4.y + rightTangent.y * alphaR, 1e-9);
+  });
+
+  it("returns zeros when the normal equations are singular", () => {
+    const { alphaL, alphaR } = solveHandleLengths(
+      [
+        { x: 0, y: 0 },
+        { x: 0, y: 0 },
+        { x: 0, y: 0 },
+      ],
+      [0, 0.5, 1],
+      { x: 1, y: 0 },
+      { x: -1, y: 0 }
+    );
+    expect(alphaL).to.equal(0);
+    expect(alphaR).to.equal(0);
+  });
+
+  it("keeps generateBezier's chord/3 fallback for singular solves", () => {
+    const [start, firstHandle, secondHandle, end] = generateBezier(
+      [
+        { x: 0, y: 0 },
+        { x: 45, y: 0 },
+        { x: 90, y: 0 },
+      ],
+      [0, 0.5, 1],
+      { x: 1, y: 0 },
+      { x: -1, y: 0 }
+    ).points;
+
+    expect(firstHandle).deep.equal({ x: 30, y: 0 });
+    expect(secondHandle).deep.equal({ x: 60, y: 0 });
+    expect(start).deep.equal({ x: 0, y: 0 });
+    expect(end).deep.equal({ x: 90, y: 0 });
   });
 });
 

@@ -3,10 +3,16 @@ import {
   rectIntersectsPolygon,
 } from "@fontra/core/convex-hull.js";
 import {
+  calculateHandleMeasure,
+  handleGizmoLines,
+  edgePointPlaque,
+} from "@fontra/core/distance-angle.js";
+import {
   getSuggestedGlyphName,
   guessDirectionFromCodePoints,
 } from "@fontra/core/glyph-data.js";
 import { loaderSpinner } from "@fontra/core/loader-spinner.js";
+import { markerGeometry, rayAimHandlePoint } from "@fontra/core/marker-measure.js";
 import {
   centeredRect,
   insetRect,
@@ -21,7 +27,26 @@ import {
 } from "@fontra/core/rectangle.ts";
 import { difference, isEqualSet, union, updateSet } from "@fontra/core/set-ops.js";
 import { MAX_UNICODE } from "@fontra/core/shaper.js";
+import {
+  buildGeneratedTunniSegments,
+  findGeneratedPathAddress,
+  formatGeneratedCurvature,
+  getGeneratedPathContourIndices,
+  getGeneratedSegmentCurvature,
+  getRibbonData,
+  getRibbonPointHalfWidth,
+  getRibbonPointNudge,
+  getRibbonPointWidth,
+  getRibbonEdgePointAddress,
+  iterRibbonEdgePointTargets,
+  parseEditableGeneratedHandleKey,
+  parseEditableGeneratedPointKey,
+  resolveEditableGeneratedTarget,
+  iterRibbonCurveSegments,
+} from "@fontra/core/ribbon-model.js";
 import { decomposedToTransform } from "@fontra/core/transform.js";
+import { calculateCurvatureGizmoPoint } from "@fontra/core/tunni-calculations.js";
+
 import {
   assert,
   consolidateCalls,
@@ -36,6 +61,25 @@ import {
 } from "@fontra/core/utils.ts";
 import { normalizeLocation, unnormalizeLocation } from "@fontra/core/var-model.js";
 import * as vector from "@fontra/core/vector.js";
+import { BASE_EXPAND_BEHAVIOR_NAME } from "./base-expand-editing.js";
+import {
+  getVisibleMarkers,
+  markerAimGizmoKey,
+  markerRulerGizmoKey,
+} from "./marker-editing.js";
+import {
+  GENERATED_HANDLE_TURN_BEHAVIOR_NAME,
+  generatedHandleConstructionAxis,
+  getRibbonPointAddress,
+  makeRibbonPointKey,
+  parseRibbonPointKey,
+  RIBBON_DISTRIBUTE_BEHAVIOR_NAME,
+  isFixedEdgePointBehaviorName,
+  ribbonEdgePointBehaviorShowsWidth,
+} from "./ribbon-editing.js";
+
+// Screen pixels: twice the 4px grip radius.
+const MARKER_TRIANGLE_LENGTH = 8;
 
 export class SceneModel {
   constructor(
@@ -55,6 +99,19 @@ export class SceneModel {
     this.usedGlyphNames = new Set();
     this.cachedGlyphNames = new Set();
     this.updateSceneCancelSignal = {};
+
+    this.measureMode = false;
+    this.measureShowDirect = false;
+    this.measureHoverSegment = null;
+    this.measureHoverPoints = null;
+    this.measureHoverHandle = null;
+    this.measureHoverRibbonEdgePoint = null;
+    this.measureHoverSelectionDistance = null;
+
+    this.snapHeldCandidates = [];
+    this.snapIndicator = null;
+    this.snapSuggestion = null;
+    this.snapDebugReadout = null;
 
     this.sceneSettingsController.addKeyListener(
       [
@@ -125,6 +182,17 @@ export class SceneModel {
     );
   }
 
+  // A, S and D reshape handles every frame, so none are drawn until release.
+  get handlesHiddenForDrag() {
+    const name = this.ribbonDragBehaviorName;
+    return (
+      isFixedEdgePointBehaviorName(name) ||
+      name === "edge-point-independent" ||
+      name === RIBBON_DISTRIBUTE_BEHAVIOR_NAME ||
+      name === BASE_EXPAND_BEHAVIOR_NAME
+    );
+  }
+
   get characterLines() {
     return this.sceneSettings.characterLines;
   }
@@ -155,6 +223,79 @@ export class SceneModel {
 
   getSelectedPositionedGlyph() {
     return this.getPositionedGlyphFromSelection(this.selectedGlyph);
+  }
+
+  setMeasureActive(active, options = {}) {
+    this.measureMode = !!active;
+    if (!this.measureMode) {
+      this.measureShowDirect = false;
+      this._clearMeasureHover();
+      return;
+    }
+    this.measureShowDirect = !!options.showDirect;
+  }
+
+  setMeasureShowDirect(showDirect) {
+    this.measureShowDirect = !!showDirect;
+  }
+
+  _clearMeasureHover() {
+    this.measureHoverSegment = null;
+    this.measureHoverPoints = null;
+    this.measureHoverHandle = null;
+    this.measureHoverRibbonEdgePoint = null;
+    this.measureHoverSelectionDistance = null;
+    this.measureHoverStem = null;
+  }
+
+  setMeasureHoverTarget(kind, payload = null) {
+    this._clearMeasureHover();
+    switch (kind) {
+      case "handle":
+        this.measureHoverHandle = payload;
+        break;
+      case "segment":
+        this.measureHoverSegment = payload;
+        break;
+      case "points":
+        this.measureHoverPoints = payload;
+        break;
+      case "ribbonEdgePoint":
+        this.measureHoverRibbonEdgePoint = payload;
+        break;
+      case "selectionDistance":
+        this.measureHoverSelectionDistance = payload;
+        break;
+      case "stem":
+        this.measureHoverStem = payload;
+        break;
+    }
+  }
+
+  getMeasureHoverTarget() {
+    if (this.measureHoverHandle) {
+      return { kind: "handle", payload: this.measureHoverHandle };
+    }
+    if (this.measureHoverSegment) {
+      return { kind: "segment", payload: this.measureHoverSegment };
+    }
+    if (this.measureHoverPoints) {
+      return { kind: "points", payload: this.measureHoverPoints };
+    }
+    if (this.measureHoverRibbonEdgePoint) {
+      return { kind: "ribbonEdgePoint", payload: this.measureHoverRibbonEdgePoint };
+    }
+    if (this.measureHoverSelectionDistance) {
+      return { kind: "selectionDistance", payload: this.measureHoverSelectionDistance };
+    }
+    if (this.measureHoverStem) {
+      return { kind: "stem", payload: this.measureHoverStem };
+    }
+    return null;
+  }
+
+  resetMeasureState() {
+    this.setMeasureActive(false);
   }
 
   getHoveredPositionedGlyph() {
@@ -479,6 +620,22 @@ export class SceneModel {
           .flat()
       ),
     ];
+
+    const featureEntries = Object.entries(this.sceneSettings.featureSettings ?? {});
+
+    const emulatedFeatures = Object.fromEntries(
+      featureEntries
+        .filter(([k, v]) => v !== undefined && k.endsWith("-emulated"))
+        .map(([k, v]) => [k.slice(0, 4), v])
+    );
+
+    const emulateKerning =
+      emulatedFeatures["kern"] ?? shaper.emulatedDefaultValues["kern"];
+    const kerningInstancePromise = emulateKerning
+      ? this.getKerningInstance("kern")
+      : null;
+    kerningInstancePromise?.catch(() => {}); // awaited below
+
     if (!fontController.areGlyphsCached(neededGlyphs)) {
       // Pre-load the needed glyphs. loadGlyphs() does this in parallel
       // if possible, so can be a lot faster than requesting the glyphs
@@ -499,14 +656,6 @@ export class SceneModel {
       fallbackCharacterMap
     );
 
-    const featureEntries = Object.entries(this.sceneSettings.featureSettings ?? {});
-
-    const emulatedFeatures = Object.fromEntries(
-      featureEntries
-        .filter(([k, v]) => v !== undefined && k.endsWith("-emulated"))
-        .map(([k, v]) => [k.slice(0, 4), v])
-    );
-
     const nativeFeatures = featureEntries.filter(
       ([k, v]) => v != undefined && !k.endsWith("-emulated")
     );
@@ -515,11 +664,7 @@ export class SceneModel {
       this.sceneSettings.fontLocationSourceMapped
     );
 
-    const emulateKerning =
-      emulatedFeatures["kern"] ?? shaper.emulatedDefaultValues["kern"];
-    const kerningInstance = emulateKerning
-      ? await this.getKerningInstance("kern")
-      : null;
+    const kerningInstance = await kerningInstancePromise;
     const kerningPairFunc = kerningInstance
       ? (g1, g2) => kerningInstance.getGlyphPairValue(g1, g2)
       : null;
@@ -668,6 +813,45 @@ export class SceneModel {
       return { selection: anchorSelection };
     }
 
+    const ribbonPointSelection = this.ribbonPointAtPoint(
+      point,
+      size,
+      parsedCurrentSelection
+    );
+    if (ribbonPointSelection.size) {
+      return { selection: ribbonPointSelection };
+    }
+
+    const ribbonEdgePointSelection = this.ribbonEdgePointSelectionAtPoint(
+      point,
+      size,
+      parsedCurrentSelection
+    );
+    if (ribbonEdgePointSelection.size) {
+      return { selection: ribbonEdgePointSelection };
+    }
+
+    const editableGeneratedTarget = this.editableGeneratedAtPoint(
+      point,
+      size,
+      undefined,
+      parsedCurrentSelection
+    );
+    if (editableGeneratedTarget) {
+      return { selection: new Set([editableGeneratedTarget.selectionKey]) };
+    }
+
+    const markerTarget = this.markerAtPoint(point, size);
+    if (markerTarget) {
+      return {
+        selection: new Set([
+          markerTarget.endIndex === undefined
+            ? `marker/${markerTarget.markerId}`
+            : `markerEnd/${markerTarget.markerId}/${markerTarget.endIndex}`,
+        ]),
+      };
+    }
+
     const pointSelection = this.pointSelectionAtPoint(
       point,
       size,
@@ -675,6 +859,12 @@ export class SceneModel {
     );
     if (pointSelection.size) {
       return { selection: pointSelection };
+    }
+
+    // Ribbon segments before path segments; a click selects the segment's two ribbon points.
+    const ribbonSegmentSelection = this.ribbonSegmentSelectionAtPoint(point, size);
+    if (ribbonSegmentSelection.size) {
+      return { selection: ribbonSegmentSelection, isSegment: true };
     }
 
     const segmentSelection = this.segmentSelectionAtPoint(
@@ -715,20 +905,742 @@ export class SceneModel {
       y: point.y - positionedGlyph.y,
     };
 
+    // Generated points are reachable only through the editable-generated hit test.
+    const generatedPointIndices = this._getGeneratedPointIndices(positionedGlyph);
+    const path = positionedGlyph.glyph.path;
     let pointIndex;
     if (parsedCurrentSelection) {
-      pointIndex = positionedGlyph.glyph.path.pointIndexNearPointFromPointIndices(
+      const currentPointIndices = generatedPointIndices
+        ? (parsedCurrentSelection.point || []).filter(
+            (index) => !generatedPointIndices.has(index)
+          )
+        : parsedCurrentSelection.point || [];
+      pointIndex = path.pointIndexNearPointFromPointIndices(
         glyphPoint,
         size,
-        parsedCurrentSelection.point || []
+        currentPointIndices
       );
+    } else if (!generatedPointIndices) {
+      pointIndex = path.pointIndexNearPoint(glyphPoint, size);
     } else {
-      pointIndex = positionedGlyph.glyph.path.pointIndexNearPoint(glyphPoint, size);
+      const candidateIndices = [];
+      for (let i = 0; i < path.numPoints; i++) {
+        if (!generatedPointIndices.has(i)) {
+          candidateIndices.push(i);
+        }
+      }
+      pointIndex = path.pointIndexNearPointFromPointIndices(
+        glyphPoint,
+        size,
+        candidateIndices
+      );
     }
     if (pointIndex !== undefined) {
       return new Set([`point/${pointIndex}`]);
     }
 
+    return new Set();
+  }
+
+  _getGeneratedPointIndices(positionedGlyph) {
+    const ribbonData = this._getEditLayerRibbonData(positionedGlyph);
+    if (!ribbonData?.generated?.length) {
+      return null;
+    }
+    const path = positionedGlyph.glyph.path;
+    const indices = new Set();
+    for (const entry of ribbonData.generated) {
+      const contourIndex = entry.pathContourIndex;
+      if (
+        !Number.isInteger(contourIndex) ||
+        contourIndex < 0 ||
+        contourIndex >= path.numContours
+      ) {
+        continue;
+      }
+      const startIndex = path.getAbsolutePointIndex(contourIndex, 0);
+      const numPoints = path.getNumPointsOfContour(contourIndex);
+      for (let i = 0; i < numPoints; i++) {
+        indices.add(startIndex + i);
+      }
+    }
+    return indices.size ? indices : null;
+  }
+
+  _getEditLayerGlyph(positionedGlyph) {
+    const editLayerName =
+      this.sceneSettings?.editLayerName || positionedGlyph.glyph?.layerName;
+    return (
+      (editLayerName &&
+        positionedGlyph.varGlyph?.glyph?.layers?.[editLayerName]?.glyph) ||
+      positionedGlyph.glyph
+    );
+  }
+
+  // Marker grips in glyph space, shared by hit test and drawing.
+  markerGrips(positionedGlyph) {
+    const layerGlyph = this._getEditLayerGlyph(positionedGlyph);
+    const markers = getVisibleMarkers(layerGlyph);
+    if (!markers.length) {
+      return [];
+    }
+    const ribbonData = this._getEditLayerRibbonData(positionedGlyph);
+    const grips = [];
+    for (const marker of markers) {
+      // Stale markers keep their grips so they can be dragged to repair.
+      const geometry = markerGeometry(positionedGlyph.glyph, marker, ribbonData);
+      for (const grip of geometry.grips) {
+        grips.push({ ...grip, markerId: marker.id });
+      }
+    }
+    return grips;
+  }
+
+  // Nearest ray aim handle within `radius`; dragging moves the cast end it names.
+  markerAimGizmoAtPoint(point, radius, positionedGlyph, pixel) {
+    const layerGlyph = this._getEditLayerGlyph(positionedGlyph);
+    const ribbonData = this._getEditLayerRibbonData(positionedGlyph);
+    const local = { x: point.x - positionedGlyph.x, y: point.y - positionedGlyph.y };
+    let best = null;
+    for (const marker of getVisibleMarkers(layerGlyph)) {
+      const geometry = markerGeometry(positionedGlyph.glyph, marker, ribbonData);
+      const isRuler = geometry.isRuler && !geometry.stale;
+      const gizmoPoint = isRuler
+        ? geometry.basePoint
+        : rayAimHandlePoint(geometry, pixel);
+      if (!gizmoPoint) {
+        continue;
+      }
+      const distance = Math.hypot(gizmoPoint.x - local.x, gizmoPoint.y - local.y);
+      if (distance <= radius && (!best || distance < best.distance)) {
+        const kind = isRuler ? "marker-ruler" : "marker-aim";
+        best = {
+          key: isRuler ? markerRulerGizmoKey(marker.id) : markerAimGizmoKey(marker.id),
+          kind,
+          type: kind,
+          distance,
+          gizmoPoint,
+          markerId: marker.id,
+          endIndex: isRuler
+            ? undefined
+            : marker.ends.findIndex((end) => end.kind === "cast"),
+        };
+      }
+    }
+    return best;
+  }
+
+  // Markers lose to ribbon and generated geometry; see _selectionAtPoint.
+  markerAtPoint(point, size, positionedGlyph) {
+    positionedGlyph ||= this.getSelectedPositionedGlyph();
+    if (!positionedGlyph) {
+      return undefined;
+    }
+    const x = point.x - positionedGlyph.x;
+    const y = point.y - positionedGlyph.y;
+    const selRect = centeredRect(x, y, size);
+    // Triangle grips are hit at their centre, two thirds behind the point. 12px click margin.
+    const pixel = size / 12;
+    const back = (2 / 3) * MARKER_TRIANGLE_LENGTH * pixel;
+    for (const grip of reversed(this.markerGrips(positionedGlyph))) {
+      const at = grip.direction
+        ? {
+            x: grip.point.x - grip.direction.x * back,
+            y: grip.point.y - grip.direction.y * back,
+          }
+        : grip.point;
+      if (pointInRect(at.x, at.y, selRect)) {
+        return { markerId: grip.markerId, endIndex: grip.endIndex };
+      }
+    }
+    return undefined;
+  }
+
+  _getEditLayerRibbonData(positionedGlyph) {
+    return getRibbonData(this._getEditLayerGlyph(positionedGlyph));
+  }
+
+  // Ribbon and path must come from the same glyph: provenance indexes into the generated path.
+  _getEditLayerGlyph(positionedGlyph) {
+    const editLayerName =
+      this.sceneSettings?.editLayerName || positionedGlyph.glyph?.layerName;
+    const layerGlyph =
+      editLayerName && positionedGlyph.varGlyph?.glyph?.layers?.[editLayerName]?.glyph;
+    return layerGlyph || positionedGlyph.glyph;
+  }
+
+  *_iterRibbonEdgePointTargets(positionedGlyph) {
+    const layerGlyph = this._getEditLayerGlyph(positionedGlyph);
+    yield* iterRibbonEdgePointTargets(getRibbonData(layerGlyph), layerGlyph?.path);
+  }
+
+  // Whether a path contour is generated; pen and knife leave those alone.
+  isGeneratedPathContour(contourIndex) {
+    if (!Number.isInteger(contourIndex)) {
+      return false;
+    }
+    const positionedGlyph = this.getSelectedPositionedGlyph();
+    if (!positionedGlyph) {
+      return false;
+    }
+    const ribbonData = this._getEditLayerRibbonData(positionedGlyph);
+    return getGeneratedPathContourIndices(ribbonData).has(contourIndex);
+  }
+
+  ribbonPointAtPoint(point, size, parsedCurrentSelection) {
+    const positionedGlyph = this.getSelectedPositionedGlyph();
+    if (!positionedGlyph) {
+      return new Set();
+    }
+    const ribbonData = this._getEditLayerRibbonData(positionedGlyph);
+    if (!ribbonData?.contours?.length) {
+      return new Set();
+    }
+
+    const glyphPoint = {
+      x: point.x - positionedGlyph.x,
+      y: point.y - positionedGlyph.y,
+    };
+
+    const isHit = (ribbonPoint) =>
+      Math.abs(ribbonPoint.x - glyphPoint.x) <= size &&
+      Math.abs(ribbonPoint.y - glyphPoint.y) <= size;
+
+    // Prefer selected points, as regular hit testing does.
+    const currentKeys = new Set(
+      (parsedCurrentSelection?.ribbonPoint || []).map((item) => `${item}`)
+    );
+    if (currentKeys.size) {
+      for (const contour of ribbonData.contours) {
+        for (const ribbonPoint of contour.points) {
+          if (
+            currentKeys.has(`${contour.id}/${ribbonPoint.id}`) &&
+            isHit(ribbonPoint)
+          ) {
+            return new Set([makeRibbonPointKey(contour.id, ribbonPoint.id)]);
+          }
+        }
+      }
+    }
+
+    for (let ci = ribbonData.contours.length - 1; ci >= 0; ci--) {
+      const contour = ribbonData.contours[ci];
+      for (let pi = contour.points.length - 1; pi >= 0; pi--) {
+        const ribbonPoint = contour.points[pi];
+        if (isHit(ribbonPoint)) {
+          return new Set([makeRibbonPointKey(contour.id, ribbonPoint.id)]);
+        }
+      }
+    }
+
+    return new Set();
+  }
+
+  editableGeneratedAtPoint(
+    point,
+    size,
+    positionedGlyph = this.getSelectedPositionedGlyph(),
+    parsedCurrentSelection = undefined
+  ) {
+    if (!positionedGlyph) {
+      return null;
+    }
+    // Gizmo editing is the default, direct handle dragging the opt-out; only one is live since gizmos sit on the handles.
+    const gizmoMode =
+      this.visualizationLayersSettings?.model["fontra.ribbon.generated-tunni"] === true;
+    const ribbonData = this._getEditLayerRibbonData(positionedGlyph);
+    if (!ribbonData?.generated?.length) {
+      return null;
+    }
+    const path = positionedGlyph.glyph.path;
+    const glyphPoint = {
+      x: point.x - positionedGlyph.x,
+      y: point.y - positionedGlyph.y,
+    };
+    const currentPointIndices = this._getEditableGeneratedCurrentPointIndices(
+      ribbonData,
+      path,
+      parsedCurrentSelection
+    );
+    if (parsedCurrentSelection && !currentPointIndices.length) {
+      return null;
+    }
+    // Gizmo mode hides handles, so only bulb on-curves are candidates.
+    const candidates = gizmoMode
+      ? bulbOnCurvePointIndices(ribbonData, path).filter(
+          (index) => !currentPointIndices.length || currentPointIndices.includes(index)
+        )
+      : currentPointIndices;
+    if (gizmoMode && !candidates.length) {
+      return null;
+    }
+    const pointIndex = candidates.length
+      ? path.pointIndexNearPointFromPointIndices(glyphPoint, size, candidates)
+      : path.pointIndexNearPoint(glyphPoint, size);
+    if (pointIndex === undefined) {
+      return null;
+    }
+    const target = resolveEditableGeneratedTarget(ribbonData, path, pointIndex);
+    if (
+      !target ||
+      (gizmoMode ? !(target.bulbRole && target.role === "onCurve") : target.bulbRole)
+    ) {
+      return null;
+    }
+    return {
+      selectionKey: target.selectionKey,
+      kind: target.kind,
+      contourId: target.contourId,
+      pointId: target.pointId,
+      side: target.side,
+      role: target.role,
+      pathContourIndex: target.pathContourIndex,
+      pathPointIndex: target.pathPointIndex,
+      point: path.getPoint(pointIndex),
+    };
+  }
+
+  // Readouts while adjusting: edge point width, or one per handle for a Tunni drag; { x, y, label, kind } in glyph space.
+  getDragReadouts(positionedGlyph = this.getSelectedPositionedGlyph()) {
+    if (!positionedGlyph) {
+      return [];
+    }
+    const curvatureReadout = this._getGeneratedCurvatureDragReadout(positionedGlyph);
+    if (curvatureReadout) {
+      return [curvatureReadout];
+    }
+    const turnReadout = this._getGeneratedHandleTurnReadout(positionedGlyph);
+    if (turnReadout) {
+      return [turnReadout];
+    }
+    const baseExpandReadout = this._getBaseExpandDragReadout(positionedGlyph);
+    if (baseExpandReadout) {
+      return [baseExpandReadout];
+    }
+    const edgePointReadout = this._getEdgePointDragReadout(positionedGlyph);
+    if (edgePointReadout) {
+      return [edgePointReadout];
+    }
+    return this._getTunniDragReadouts(positionedGlyph);
+  }
+
+  // Curvature beside a dragged generated gizmo; hidden when the label layer shows it.
+  _getGeneratedCurvatureDragReadout(positionedGlyph) {
+    const target = this.generatedCurvatureDragTarget;
+    if (!target) {
+      return null;
+    }
+    if (
+      this.visualizationLayersSettings?.model?.[
+        "fontra.ribbon.generated-curvature-labels"
+      ]
+    ) {
+      return null;
+    }
+    const ribbonData = this._getEditLayerRibbonData(positionedGlyph);
+    const segment = buildGeneratedTunniSegments(
+      ribbonData,
+      positionedGlyph.glyph?.path
+    ).find(
+      (candidate) =>
+        candidate.pathContourIndex === target.pathContourIndex &&
+        candidate.segmentIndex === target.segmentIndex
+    );
+    if (!segment) {
+      return null;
+    }
+    const curvature = getGeneratedSegmentCurvature(ribbonData, segment);
+    const anchor = calculateCurvatureGizmoPoint(segment.points);
+    if (!curvature || !anchor) {
+      return null;
+    }
+    return {
+      x: anchor.x,
+      y: anchor.y,
+      kind: "ribbon",
+      label: formatGeneratedCurvature(curvature),
+    };
+  }
+
+  // Hand-turned handle direction in degrees, from the published axis (unrounded).
+  _getGeneratedHandleTurnReadout(positionedGlyph) {
+    if (this.ribbonDragBehaviorName !== GENERATED_HANDLE_TURN_BEHAVIOR_NAME) {
+      return null;
+    }
+    const keys = parseSelection([...this.selection]).editableGeneratedHandle || [];
+    if (keys.length !== 1) {
+      return null;
+    }
+    const ribbonData = this._getEditLayerRibbonData(positionedGlyph);
+    const path = positionedGlyph?.glyph?.path;
+    if (!ribbonData || !path) {
+      return null;
+    }
+    const { contourId, pointId, side, role } = parseEditableGeneratedHandleKey(keys[0]);
+    const axis = generatedHandleConstructionAxis(ribbonData, {
+      contour: { id: Number(contourId) },
+      point: { id: Number(pointId) },
+      side,
+      role,
+    });
+    const address = findGeneratedPathAddress(
+      ribbonData,
+      contourId,
+      pointId,
+      side,
+      role
+    );
+    if (!axis || !address) {
+      return null;
+    }
+    const handle = path.getPoint(
+      path.getAbsolutePointIndex(address.pathContourIndex, address.contourPointIndex)
+    );
+    if (!handle) {
+      return null;
+    }
+    let degrees = (Math.atan2(axis.y, axis.x) * 180) / Math.PI;
+    if (degrees <= -180) degrees += 360;
+    return {
+      x: handle.x,
+      y: handle.y,
+      kind: "ribbon",
+      label: `${degrees.toFixed(1)}°`,
+    };
+  }
+
+  // Base expansion travel beside the cursor, measured against the ghost.
+  _getBaseExpandDragReadout(positionedGlyph) {
+    if (this.ribbonDragBehaviorName !== BASE_EXPAND_BEHAVIOR_NAME) {
+      return null;
+    }
+    const ghostPath = this.baseExpandGhostPath;
+    const pointIndex = this.initialClickedPointIndex;
+    const path = positionedGlyph?.glyph?.path;
+    if (!ghostPath || !path || pointIndex === undefined) {
+      return null;
+    }
+    const before = ghostPath.getPoint(pointIndex);
+    const after = path.getPoint(pointIndex);
+    if (!before || !after) {
+      return null;
+    }
+    return {
+      x: after.x,
+      y: after.y,
+      kind: "ribbon",
+      label: Math.hypot(after.x - before.x, after.y - before.y).toFixed(1),
+    };
+  }
+
+  _getEdgePointDragReadout(positionedGlyph) {
+    if (!this.initialClickedRibbonEdgePointKey) {
+      return null;
+    }
+    // Width drags read width ("adjusting width"); Alt and Z slides read the shift ("shifting").
+    const state = ribbonEdgePointBehaviorShowsWidth(this.ribbonDragBehaviorName)
+      ? "adjusting width"
+      : "shifting";
+    const ribbonData = this._getEditLayerRibbonData(positionedGlyph);
+    if (!ribbonData) {
+      return null;
+    }
+    for (const target of this._iterRibbonEdgePointTargets(positionedGlyph)) {
+      if (
+        target.selectionKey !== this.initialClickedRibbonEdgePointKey ||
+        !target.position
+      ) {
+        continue;
+      }
+      const address = getRibbonEdgePointAddress(
+        ribbonData,
+        target.contourId,
+        target.pointId,
+        target.side
+      );
+      if (!address) {
+        return null;
+      }
+      const { point, defaultWidth } = address;
+      return {
+        x: target.position.x,
+        y: target.position.y,
+        kind: "ribbon",
+        plaque: edgePointPlaque(
+          {
+            width: getRibbonPointWidth(point, defaultWidth),
+            sideWidths: {
+              left: getRibbonPointHalfWidth(point, defaultWidth, "left"),
+              right: getRibbonPointHalfWidth(point, defaultWidth, "right"),
+            },
+            tangentialShift: getRibbonPointNudge(point, target.side, defaultWidth),
+          },
+          state
+        ),
+      };
+    }
+    return null;
+  }
+
+  // Per-handle distance and tension; hidden when point labels show them.
+  _getTunniDragReadouts(positionedGlyph) {
+    if (!this.tunniDragTarget) {
+      return [];
+    }
+    if (this.visualizationLayersSettings?.model?.["fontra.point.labels"]) {
+      return [];
+    }
+    // The curvature gizmo shows its handles' plaques itself (handle highlight layer).
+    if (this.tunniDragTarget.gizmoKey?.split(":")[1] === "curvature") {
+      return [];
+    }
+    const segmentPoints = this._resolveTunniDragSegment(positionedGlyph);
+    if (segmentPoints?.length !== 4 || segmentPoints.some((point) => !point)) {
+      return [];
+    }
+    const kind = this.tunniDragTarget.kind === "ribbon" ? "ribbon" : "path";
+    const readouts = [];
+    for (const [side, handleIndex] of [
+      ["start", 1],
+      ["end", 2],
+    ]) {
+      const measure = calculateHandleMeasure(segmentPoints, side);
+      if (!measure) {
+        continue;
+      }
+      const handle = segmentPoints[handleIndex];
+      readouts.push({
+        x: handle.x,
+        y: handle.y,
+        kind,
+        onCurve: segmentPoints[side === "start" ? 0 : 3],
+        handleLines: handleGizmoLines(measure),
+      });
+    }
+    return readouts;
+  }
+
+  _resolveTunniDragSegment(positionedGlyph) {
+    const target = this.tunniDragTarget;
+    if (target?.kind === "ribbon") {
+      const ribbonData = this._getEditLayerRibbonData(positionedGlyph);
+      const contour = (ribbonData?.contours || []).find(
+        (candidate) => candidate.id === target.contourId
+      );
+      if (!contour) {
+        return null;
+      }
+      for (const segment of iterRibbonCurveSegments(contour)) {
+        if (
+          segment.startPoint?.id === target.startPointId &&
+          segment.endPoint?.id === target.endPointId &&
+          segment.offCurvePoints.length === 2
+        ) {
+          return [
+            segment.startPoint,
+            segment.offCurvePoints[0],
+            segment.offCurvePoints[1],
+            segment.endPoint,
+          ];
+        }
+      }
+      return null;
+    }
+    const path = positionedGlyph.glyph?.path;
+    const indices = target?.pointIndices;
+    if (!path || indices?.length !== 4) {
+      return null;
+    }
+    return indices.map((index) => {
+      try {
+        return path.getPoint(index);
+      } catch {
+        return null;
+      }
+    });
+  }
+
+  // Live position of the dragged object for the crosshair layer; all point kinds resolve here.
+  getDragCrosshairPosition(positionedGlyph = this.getSelectedPositionedGlyph()) {
+    if (!positionedGlyph) {
+      return undefined;
+    }
+    const path = positionedGlyph.glyph?.path;
+
+    if (this.initialClickedPointIndex !== undefined) {
+      return path?.getPoint(this.initialClickedPointIndex);
+    }
+
+    if (
+      !this.initialClickedRibbonPointKey &&
+      !this.initialClickedRibbonEdgePointKey &&
+      !this.initialClickedGeneratedKey
+    ) {
+      return undefined;
+    }
+
+    const ribbonData = this._getEditLayerRibbonData(positionedGlyph);
+    if (!ribbonData) {
+      return undefined;
+    }
+
+    if (this.initialClickedRibbonPointKey) {
+      const { contourId, pointId } = parseRibbonPointKey(
+        this.initialClickedRibbonPointKey
+      );
+      const address = getRibbonPointAddress(ribbonData, contourId, pointId);
+      return address ? { x: address.point.x, y: address.point.y } : undefined;
+    }
+
+    if (this.initialClickedRibbonEdgePointKey) {
+      for (const target of this._iterRibbonEdgePointTargets(positionedGlyph)) {
+        if (
+          target.selectionKey === this.initialClickedRibbonEdgePointKey &&
+          target.position
+        ) {
+          return target.position;
+        }
+      }
+      return undefined;
+    }
+
+    if (this.initialClickedGeneratedKey && path) {
+      const pointIndices = this._getEditableGeneratedCurrentPointIndices(
+        ribbonData,
+        path,
+        parseSelection(new Set([this.initialClickedGeneratedKey]))
+      );
+      if (pointIndices.length) {
+        return path.getPoint(pointIndices[0]);
+      }
+    }
+
+    return undefined;
+  }
+
+  _getEditableGeneratedCurrentPointIndices(ribbonData, path, parsedSelection) {
+    const keys = [
+      ...(parsedSelection?.editableGeneratedPoint || []).map(
+        (item) => `editableGeneratedPoint/${item}`
+      ),
+      ...(parsedSelection?.editableGeneratedHandle || []).map(
+        (item) => `editableGeneratedHandle/${item}`
+      ),
+    ];
+    const pointIndices = [];
+    for (const key of keys) {
+      let parsed;
+      try {
+        parsed = key.startsWith("editableGeneratedPoint/")
+          ? parseEditableGeneratedPointKey(key)
+          : parseEditableGeneratedHandleKey(key);
+      } catch {
+        continue;
+      }
+      const address = findGeneratedPathAddress(
+        ribbonData,
+        parsed.contourId,
+        parsed.pointId,
+        parsed.side,
+        parsed.role
+      );
+      if (!address) {
+        continue;
+      }
+      try {
+        pointIndices.push(
+          path.getAbsolutePointIndex(
+            address.pathContourIndex,
+            address.contourPointIndex
+          )
+        );
+      } catch {
+        continue;
+      }
+    }
+    return pointIndices;
+  }
+
+  ribbonEdgePointAtPoint(
+    point,
+    size,
+    positionedGlyph = this.getSelectedPositionedGlyph()
+  ) {
+    if (!positionedGlyph) {
+      return null;
+    }
+    const ribbonData = this._getEditLayerRibbonData(positionedGlyph);
+    if (!ribbonData?.contours?.length) {
+      return null;
+    }
+
+    const glyphPoint = {
+      x: point.x - positionedGlyph.x,
+      y: point.y - positionedGlyph.y,
+    };
+    const isHit = (edgePointPoint) =>
+      Math.abs(edgePointPoint.x - glyphPoint.x) <= size &&
+      Math.abs(edgePointPoint.y - glyphPoint.y) <= size;
+
+    for (const target of this._iterRibbonEdgePointTargets(positionedGlyph)) {
+      if (target.position && isHit(target.position)) {
+        return {
+          selectionKey: target.selectionKey,
+          contourId: target.contourId,
+          pointId: target.pointId,
+          side: target.side,
+          point: target.position,
+          normal: target.normal,
+          layerName:
+            this.sceneSettings?.editLayerName || positionedGlyph.glyph?.layerName,
+        };
+      }
+    }
+    return null;
+  }
+
+  ribbonEdgePointSelectionAtPoint(point, size, parsedCurrentSelection) {
+    const positionedGlyph = this.getSelectedPositionedGlyph();
+    if (!positionedGlyph) {
+      return new Set();
+    }
+    const ribbonData = this._getEditLayerRibbonData(positionedGlyph);
+    if (!ribbonData?.contours?.length) {
+      return new Set();
+    }
+
+    const glyphPoint = {
+      x: point.x - positionedGlyph.x,
+      y: point.y - positionedGlyph.y,
+    };
+    const isHit = (edgePointPoint) =>
+      Math.abs(edgePointPoint.x - glyphPoint.x) <= size &&
+      Math.abs(edgePointPoint.y - glyphPoint.y) <= size;
+
+    const currentKeys = new Set(
+      (parsedCurrentSelection?.ribbonEdgePoint || []).map(
+        (item) => `ribbonEdgePoint/${item}`
+      )
+    );
+    if (currentKeys.size) {
+      for (const target of this._iterRibbonEdgePointTargets(positionedGlyph)) {
+        if (
+          currentKeys.has(target.selectionKey) &&
+          target.position &&
+          isHit(target.position)
+        ) {
+          return new Set([target.selectionKey]);
+        }
+      }
+    }
+
+    for (const target of [
+      ...this._iterRibbonEdgePointTargets(positionedGlyph),
+    ].reverse()) {
+      if (target.position && isHit(target.position)) {
+        return new Set([target.selectionKey]);
+      }
+    }
     return new Set();
   }
 
@@ -761,15 +1673,153 @@ export class SceneModel {
       return { selection: new Set() };
     }
 
+    const segmentPointIndices = [
+      pathHit.segment.parentPointIndices[0],
+      pathHit.segment.parentPointIndices.at(-1),
+    ];
+    const generatedPointIndices = this._getGeneratedPointIndices(
+      this.getSelectedPositionedGlyph()
+    );
+    if (generatedPointIndices?.has(segmentPointIndices[0])) {
+      return { selection: new Set() };
+    }
     return {
-      selection: new Set(
-        [
-          pathHit.segment.parentPointIndices[0],
-          pathHit.segment.parentPointIndices.at(-1),
-        ].map((i) => `point/${i}`)
-      ),
+      selection: new Set(segmentPointIndices.map((i) => `point/${i}`)),
       pathHit,
+      isSegment: true,
     };
+  }
+
+  ribbonSegmentSelectionAtPoint(point, size) {
+    const positionedGlyph = this.getSelectedPositionedGlyph();
+    if (!positionedGlyph) {
+      return new Set();
+    }
+    const ribbonData = this._getEditLayerRibbonData(positionedGlyph);
+    if (!ribbonData?.contours?.length) {
+      return new Set();
+    }
+    const glyphPoint = {
+      x: point.x - positionedGlyph.x,
+      y: point.y - positionedGlyph.y,
+    };
+    for (let ci = ribbonData.contours.length - 1; ci >= 0; ci--) {
+      const contour = ribbonData.contours[ci];
+      for (const segment of iterRibbonCurveSegments(contour)) {
+        if (ribbonSegmentDistance(segment, glyphPoint) <= size) {
+          return new Set([
+            makeRibbonPointKey(contour.id, segment.startPoint.id),
+            makeRibbonPointKey(contour.id, segment.endPoint.id),
+          ]);
+        }
+      }
+    }
+    return new Set();
+  }
+
+  // Ribbon centerline hit for measuring: the segment's on-curves { p1, p2 } or null. Tension is measured by hovering a handle.
+  ribbonSegmentAtPoint(
+    point,
+    size,
+    positionedGlyph = this.getSelectedPositionedGlyph()
+  ) {
+    if (!positionedGlyph) {
+      return null;
+    }
+    const ribbonData = this._getEditLayerRibbonData(positionedGlyph);
+    if (!ribbonData?.contours?.length) {
+      return null;
+    }
+    const glyphPoint = {
+      x: point.x - positionedGlyph.x,
+      y: point.y - positionedGlyph.y,
+    };
+    for (let ci = ribbonData.contours.length - 1; ci >= 0; ci--) {
+      const contour = ribbonData.contours[ci];
+      for (const segment of iterRibbonCurveSegments(contour)) {
+        if (ribbonSegmentDistance(segment, glyphPoint) <= size) {
+          return {
+            p1: { x: segment.startPoint.x, y: segment.startPoint.y },
+            p2: { x: segment.endPoint.x, y: segment.endPoint.y },
+          };
+        }
+      }
+    }
+    return null;
+  }
+
+  // Ribbon handle hit for measuring: { p1, p2, tensionContext } or null; cubic contexts carry the segment points and hovered side.
+  ribbonHandleAtPoint(
+    point,
+    size,
+    positionedGlyph = this.getSelectedPositionedGlyph()
+  ) {
+    if (!positionedGlyph) {
+      return null;
+    }
+    const ribbonData = this._getEditLayerRibbonData(positionedGlyph);
+    if (!ribbonData?.contours?.length) {
+      return null;
+    }
+    const glyphPoint = {
+      x: point.x - positionedGlyph.x,
+      y: point.y - positionedGlyph.y,
+    };
+    const within = (pt) =>
+      Math.abs(pt.x - glyphPoint.x) <= size && Math.abs(pt.y - glyphPoint.y) <= size;
+    const handleTarget = (handle, anchor, tensionContext) => ({
+      p1: { x: handle.x, y: handle.y },
+      p2: { x: anchor.x, y: anchor.y },
+      tensionContext,
+    });
+    for (let ci = ribbonData.contours.length - 1; ci >= 0; ci--) {
+      const contour = ribbonData.contours[ci];
+      for (const segment of iterRibbonCurveSegments(contour)) {
+        const { startPoint, endPoint, offCurvePoints } = segment;
+        if (offCurvePoints.length === 2) {
+          const [cp1, cp2] = offCurvePoints;
+          const segmentPoints = [startPoint, cp1, cp2, endPoint].map((pt) => ({
+            x: pt.x,
+            y: pt.y,
+          }));
+          if (within(cp1)) {
+            return handleTarget(cp1, startPoint, {
+              segmentPoints,
+              hoveredHandleSide: "start",
+            });
+          }
+          if (within(cp2)) {
+            return handleTarget(cp2, endPoint, {
+              segmentPoints,
+              hoveredHandleSide: "end",
+            });
+          }
+        } else if (offCurvePoints.length === 1) {
+          const [cp] = offCurvePoints;
+          if (within(cp)) {
+            const anchor =
+              Math.hypot(cp.x - startPoint.x, cp.y - startPoint.y) <=
+              Math.hypot(cp.x - endPoint.x, cp.y - endPoint.y)
+                ? startPoint
+                : endPoint;
+            return handleTarget(cp, anchor, null);
+          }
+        }
+      }
+    }
+    return null;
+  }
+
+  // The generated segment under the point (not selectable, so not in hoverSelection).
+  generatedSegmentAtPoint(point, size) {
+    const positionedGlyph = this.getSelectedPositionedGlyph();
+    if (!positionedGlyph) {
+      return undefined;
+    }
+    const indices = this.pathHitAtPoint(point, size).segment?.parentPointIndices;
+    return indices && this._getGeneratedPointIndices(positionedGlyph)?.has(indices[0])
+      ? [indices[0], indices.at(-1)]
+      : undefined;
   }
 
   componentSelectionAtPoint(point, size, currentSelection, preferTCenter) {
@@ -968,7 +2018,11 @@ export class SceneModel {
       return selection;
     }
     selRect = offsetRect(selRect, -positionedGlyph.x, -positionedGlyph.y);
+    const generatedPointIndices = this._getGeneratedPointIndices(positionedGlyph);
     for (const hit of positionedGlyph.glyph.path.iterPointsInRect(selRect)) {
+      if (generatedPointIndices?.has(hit.pointIndex)) {
+        continue;
+      }
       if (!pointFilterFunc || pointFilterFunc(hit)) {
         selection.add(`point/${hit.pointIndex}`);
       }
@@ -987,11 +2041,34 @@ export class SceneModel {
       }
     }
 
+    const ribbonData = this._getEditLayerRibbonData(positionedGlyph);
+    for (const contour of ribbonData?.contours || []) {
+      for (const ribbonPoint of contour.points) {
+        if (pointInRect(ribbonPoint.x, ribbonPoint.y, selRect)) {
+          if (!pointFilterFunc || pointFilterFunc(ribbonPoint)) {
+            selection.add(makeRibbonPointKey(contour.id, ribbonPoint.id));
+          }
+        }
+      }
+    }
+
     const backgroundImageSelection = this.backgroundImageSelectionAtRect(selRect);
     if (backgroundImageSelection.size) {
       // As long as we don't have multiple background images,
       // we can just add a single selection
       selection.add("backgroundImage/0");
+    }
+
+    // Edge points are marquee-selected only when nothing else is; never with Alt (handles only).
+    if (!selection.size && (!pointFilterFunc || pointFilterFunc({}))) {
+      for (const target of this._iterRibbonEdgePointTargets(positionedGlyph)) {
+        if (
+          target.position &&
+          pointInRect(target.position.x, target.position.y, selRect)
+        ) {
+          selection.add(target.selectionKey);
+        }
+      }
     }
 
     return selection;
@@ -1312,6 +2389,17 @@ class LineSetter {
     this.fallbackCharacterMap = fallbackCharacterMap;
   }
 
+  // Stand-in name for a code point without a glyph, shared by shaping and new-glyph creation.
+  glyphNameForCodePoint(codePoint) {
+    return (
+      this.fallbackCharacterMap[codePoint] ??
+      disambiguateGlyphName(
+        getSuggestedGlyphName(codePoint),
+        this.fontController.glyphMap
+      )
+    );
+  }
+
   async setLine(
     origin,
     characterLine,
@@ -1326,11 +2414,17 @@ class LineSetter {
 
     let { x, y } = origin;
 
-    const codePoints = characterLine.map((characterInfo) =>
-      characterInfo.character
-        ? characterInfo.character.codePointAt(0)
-        : this.shaper.getGlyphNameCodePoint(characterInfo.glyphName)
-    );
+    // Missing glyphs go to the shaper by name, which draws the decomposed parts.
+    const codePoints = characterLine.map((characterInfo) => {
+      if (!characterInfo.character) {
+        return this.shaper.getGlyphNameCodePoint(characterInfo.glyphName);
+      }
+      const codePoint = characterInfo.character.codePointAt(0);
+      if (fontController.characterMap[codePoint]) {
+        return codePoint;
+      }
+      return this.shaper.getGlyphNameCodePoint(this.glyphNameForCodePoint(codePoint));
+    });
 
     if (!shaperOptions.direction) {
       const direction = guessDirectionFromCodePoints(codePoints);
@@ -1361,15 +2455,15 @@ class LineSetter {
     }
 
     for (const [glyphIndex, glyphInfo] of enumerate(shapedGlyphs)) {
-      const fallbackCodePoint = codePoints[glyphInfo.cluster];
+      // The real code point, for the new-glyph dialog.
+      const characterInfo = characterLine[glyphInfo.cluster];
+      const fallbackCodePoint = characterInfo?.character
+        ? characterInfo.character.codePointAt(0)
+        : codePoints[glyphInfo.cluster];
       const glyphName =
         glyphInfo.codepoint != 0 || fallbackCodePoint >= MAX_UNICODE
           ? glyphInfo.glyphname
-          : (fallbackCharacterMap[fallbackCodePoint] ??
-            disambiguateGlyphName(
-              getSuggestedGlyphName(fallbackCodePoint),
-              fontController.glyphMap
-            ));
+          : this.glyphNameForCodePoint(fallbackCodePoint);
 
       const isSelectedGlyph = glyphIndex == selectedGlyphIndex;
 
@@ -1493,4 +2587,86 @@ function addBoundingBoxes(glyphs, descender, ascender) {
     item.bounds = offsetRect(bounds, item.x, item.y);
     item.unpositionedBounds = bounds;
   });
+}
+
+function distanceToLineSegment(a, b, p) {
+  const abx = b.x - a.x;
+  const aby = b.y - a.y;
+  const lengthSquared = abx * abx + aby * aby;
+  let t = 0;
+  if (lengthSquared > 0) {
+    t = ((p.x - a.x) * abx + (p.y - a.y) * aby) / lengthSquared;
+    t = Math.max(0, Math.min(1, t));
+  }
+  return Math.hypot(p.x - (a.x + t * abx), p.y - (a.y + t * aby));
+}
+
+function ribbonSegmentDistance(segment, p) {
+  const { startPoint, endPoint, offCurvePoints } = segment;
+  if (!offCurvePoints.length) {
+    return distanceToLineSegment(startPoint, endPoint, p);
+  }
+  const evalPoint =
+    offCurvePoints.length === 1
+      ? (t) => {
+          const u = 1 - t;
+          const [c] = offCurvePoints;
+          return {
+            x: u * u * startPoint.x + 2 * u * t * c.x + t * t * endPoint.x,
+            y: u * u * startPoint.y + 2 * u * t * c.y + t * t * endPoint.y,
+          };
+        }
+      : offCurvePoints.length === 2
+        ? (t) => {
+            const u = 1 - t;
+            const [c1, c2] = offCurvePoints;
+            return {
+              x:
+                u * u * u * startPoint.x +
+                3 * u * u * t * c1.x +
+                3 * u * t * t * c2.x +
+                t * t * t * endPoint.x,
+              y:
+                u * u * u * startPoint.y +
+                3 * u * u * t * c1.y +
+                3 * u * t * t * c2.y +
+                t * t * t * endPoint.y,
+            };
+          }
+        : null;
+  if (!evalPoint) {
+    // Unexpected off-curve run: approximate with the control polygon
+    const polyline = [startPoint, ...offCurvePoints, endPoint];
+    let best = Infinity;
+    for (let i = 0; i < polyline.length - 1; i++) {
+      best = Math.min(best, distanceToLineSegment(polyline[i], polyline[i + 1], p));
+    }
+    return best;
+  }
+  const numSamples = 24;
+  let previous = startPoint;
+  let best = Infinity;
+  for (let i = 1; i <= numSamples; i++) {
+    const current = evalPoint(i / numSamples);
+    best = Math.min(best, distanceToLineSegment(previous, current, p));
+    previous = current;
+  }
+  return best;
+}
+
+function bulbOnCurvePointIndices(ribbonData, path) {
+  const indices = [];
+  for (const entry of ribbonData?.generated || []) {
+    if (!Number.isInteger(entry.pathContourIndex)) continue;
+    (entry.pointMap || []).forEach((provenance, contourPointIndex) => {
+      if (provenance?.bulbRole && provenance.bulbSlot === "onCurve") {
+        try {
+          indices.push(
+            path.getAbsolutePointIndex(entry.pathContourIndex, contourPointIndex)
+          );
+        } catch {}
+      }
+    });
+  }
+  return indices;
 }

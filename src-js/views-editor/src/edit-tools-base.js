@@ -1,3 +1,5 @@
+import { handleSnapModeKeyDown } from "./snapping-interactions.js";
+
 export class BaseTool {
   constructor(editor) {
     this.editor = editor;
@@ -23,11 +25,17 @@ export class BaseTool {
   }
 
   handleKeyDown(event) {
-    //
+    // Snap mode keys belong to every tool; overrides must call this.
+    return handleSnapModeKeyDown(this, event);
   }
 
   getContextMenuItems() {
     return [];
+  }
+
+  // Return true to consume a canvas right-click (no context menu). Default false.
+  handleContextMenu(event) {
+    return false;
   }
 }
 

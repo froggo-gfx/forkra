@@ -3,8 +3,45 @@ from enum import StrEnum
 from typing import Iterable
 
 import ufomerge
+from fontTools.feaLib import ast
+from ufomerge.layout import LayoutSubsetVisitor
+from ufomerge.utils import filter_glyph_container
 
 from fontra.core.classes import OpenTypeFeatures
+
+
+# shortcut: ufomerge 1.9.8 keeps glyphs a subset dropped in GDEF GlyphClassDef and as mark-to-base
+# bases, breaking the feature compile. Remove once ufomerge handles both.
+@LayoutSubsetVisitor.register(ast.GlyphClassDefStatement)
+def visit(visitor, statement, *args, **kwargs):  # fontTools wants the name "visit"
+    for name in ["baseGlyphs", "markGlyphs", "ligatureGlyphs", "componentGlyphs"]:
+        container = getattr(statement, name)
+        if container is not None:
+            setattr(
+                statement,
+                name,
+                filter_glyph_container(
+                    container, visitor.glyphset, visitor.class_name_references
+                ),
+            )
+    return False
+
+
+_markBaseVisitors = LayoutSubsetVisitor._visitors[ast.MarkBasePosStatement]
+_ufomergeVisitMarkBase = _markBaseVisitors[None]
+
+
+def _visitMarkBase(visitor, statement, *args, **kwargs):
+    statement.base = filter_glyph_container(
+        statement.base, visitor.glyphset, visitor.class_name_references
+    )
+    result = _ufomergeVisitMarkBase(visitor, statement, *args, **kwargs)
+    statement._keep = statement._keep and bool(statement.base.glyphSet())
+    return result
+
+
+_markBaseVisitors[None] = _visitMarkBase  # register() refuses a second handler
+
 
 EnumBaseClass: type
 

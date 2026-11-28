@@ -3,11 +3,7 @@ import {
   setShowEffectiveLocationDefaults,
 } from "@fontra/core/axis-ui.js";
 import { groupByKeys, groupByProperties } from "@fontra/core/glyph-organizer.js";
-import {
-  CheckboxGroup,
-  getGlyphSetsUIControllers,
-  glyphSetsUIStyles,
-} from "@fontra/core/glyphsets-ui.js";
+import { CheckboxGroup, getGlyphSetsUIControllers } from "@fontra/core/glyphsets-ui.js";
 import * as html from "@fontra/core/html-utils.js";
 import { translate } from "@fontra/core/localization.js";
 import { ObservableController } from "@fontra/core/observable-object.ts";
@@ -39,12 +35,11 @@ export class FontOverviewNavigation extends HTMLElement {
 
   async _setupUI() {
     setShowEffectiveLocationDefaults(this.fontController, this.fontOverviewSettings);
-    this.appendChild(
-      new GlyphSearchField({
-        settingsController: this.fontOverviewSettingsController,
-        searchStringKey: "searchString",
-      })
-    );
+    this.classList.add("card-column");
+    const searchField = new GlyphSearchField({
+      settingsController: this.fontOverviewSettingsController,
+      searchStringKey: "searchString",
+    });
 
     this.groupByCheckboxGroup = new CheckboxGroup(
       this.fontOverviewSettingsController,
@@ -60,15 +55,6 @@ export class FontOverviewNavigation extends HTMLElement {
     this.accordion = accordion;
 
     accordion.id = "panel-navigation-accordion";
-
-    accordion.appendStyle(
-      `
-      #font-source-location-container {
-        display: grid;
-        gap: 0.5em;
-      }
-    ` + glyphSetsUIStyles
-    );
 
     accordion.onItemOpenClose = (item, openClose) => {
       const setOp = openClose ? difference : union;
@@ -128,8 +114,13 @@ export class FontOverviewNavigation extends HTMLElement {
 
     accordion.items = accordionItems;
 
+    accordion.setAttribute("switch", "");
     this.appendChild(
-      html.div({ class: "font-overview-navigation-section" }, [accordion])
+      html.div({ class: "card" }, [
+        html.div({ class: "card-heading" }, ["font"]),
+        searchField,
+        accordion,
+      ])
     );
 
     await sleepAsync(0);

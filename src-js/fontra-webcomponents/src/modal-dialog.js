@@ -1,7 +1,8 @@
 import * as html from "@fontra/core/html-utils.js";
 import { SimpleElement } from "@fontra/core/html-utils.js";
 import { translate } from "@fontra/core/localization.js";
-import { enumerate } from "@fontra/core/utils.ts";
+import "./text-button.js";
+import "./ui-text-input.js";
 
 export async function dialog(headline, message, buttonDefs, autoDismissTimeout) {
   const dialogContentElement = await dialogSetup(
@@ -41,12 +42,11 @@ export async function askString(headline, initialString = "") {
     },
   ]);
 
-  const textInput = html.input({
-    type: "text",
-    value: initialString,
+  const textInput = html.createDomElement("ui-text-input", {
     oninput: (event) =>
       dialog.defaultButton.classList.toggle("disabled", !textInput.value),
   });
+  textInput.value = initialString;
 
   dialog.setContent(textInput);
 
@@ -58,9 +58,37 @@ export async function askString(headline, initialString = "") {
   return (await dialog.run()) ? textInput.value : null;
 }
 
+// Each labeledTextInput label/input pair as one field with the caption above.
+function stackLabeledFields(contentElement) {
+  const grids = new Set();
+  for (const label of contentElement.querySelectorAll("label[for]")) {
+    const control = label.nextElementSibling;
+    if (!control || control.id !== label.htmlFor) {
+      continue;
+    }
+    const parent = label.parentElement;
+    const group = html.div({ class: "field-group" });
+    label.replaceWith(group);
+    group.append(label, control);
+    if (group.nextElementSibling?.tagName === "DATALIST") {
+      group.append(group.nextElementSibling);
+    }
+    grids.add(parent);
+  }
+  for (const grid of grids) {
+    if (
+      getComputedStyle(grid).display.includes("grid") ||
+      grid.style.display === "grid"
+    ) {
+      grid.style.gridTemplateColumns = "1fr";
+      grid.style.gap = "var(--gap-element-l)";
+      grid.style.alignItems = "stretch";
+    }
+  }
+}
+
 export class ModalDialog extends SimpleElement {
   static styles = `
-
     dialog {
       background-color: transparent;
       border: none;
@@ -84,85 +112,88 @@ export class ModalDialog extends SimpleElement {
       position: relative;
       display: grid;
       grid-template-rows: auto 1fr auto;
-      grid-template-columns: 1fr 1fr 1fr;
-      gap: 1em;
+      gap: var(--gap-element-l);
 
       outline: none; /* to catch key events we need to focus, but we don't want a focus border */
+      min-width: 400px;
       max-width: 44em;
       max-height: 80vh;
       overflow-wrap: anywhere;
-      font-size: 1.15em;
       background-color: var(--ui-element-background-color);
-      color: var(--ui-element-foreground-color);
-      padding: 1em;
-      border-radius: 0.5em;
-      box-shadow: 1px 3px 8px #0006;
+      color: var(--text-base-basic-2, var(--ui-element-foreground-color));
+      padding: var(--gap-element-l);
+      border: 1px solid var(--line-base-basic-1);
+      border-radius: 14px;
+      box-shadow: 0 2px 4px var(--shadow-base-1);
+      font: var(--ui-text-label-s);
+      letter-spacing: var(--ui-tracking);
     }
 
     dialog .headline {
-      font-weight: bold;
-      grid-column: 1 / -1;
+      font: var(--ui-text-heading-h2);
+      letter-spacing: var(--ui-tracking-sans);
+      text-transform: uppercase;
+      color: var(--text-base-basic-1, inherit);
     }
 
     dialog .message {
-      grid-column: 1 / -1;
       overflow: hidden;
     }
 
-    dialog .button {
-      color: white;
-      cursor: pointer;
-      background-color: gray;
-
-      border-radius: 1em;
-      padding: 0.35em 2em 0.35em 2em;
-
-      border: none;
-      font-family: fontra-ui-regular, sans-serif;
-      font-size: 1em;
-      text-align: center;
-      transition: 100ms;
+    dialog .buttons {
+      display: flex;
+      justify-content: flex-end;
+      gap: var(--gap-element-m);
     }
 
-    dialog .button.button-1 {
-      grid-column: 1;
+    dialog .field-group {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      min-width: 0;
     }
 
-    dialog .button.button-2 {
-      grid-column: 2;
+    dialog .field-group > label {
+      font: var(--ui-text-heading-h5);
+      letter-spacing: var(--ui-tracking);
+      color: var(--text-base-basic-3);
+      text-align: left !important;
     }
 
-    dialog .button.button-3 {
-      grid-column: 3;
-    }
-
-    dialog .button.default {
-      background-color: var(--fontra-red-color);
-    }
-
-    dialog .button.disabled {
-      background-color: #8885;
-      pointer-events: none;
-    }
-
-    dialog .button:hover {
-      filter: brightness(1.15);
-    }
-
-    dialog .button:active {
-      filter: brightness(0.9);
-    }
-
-    dialog input[type="text"] {
-      background-color: var(--text-input-background-color);
-      color: var(--text-input-foreground-color);
-      border-radius: 0.25em;
-      border: none;
+    dialog input[type="text"],
+    dialog input[type="number"],
+    dialog input:not([type]) {
+      box-sizing: border-box;
+      height: var(--height-l);
+      padding: 0 8px;
+      background-color: var(--surface-base-basic-2);
+      color: var(--text-base-basic-2);
+      border: 0 solid var(--line-base-basic-2);
+      border-top-width: 1px;
+      border-radius: var(--corner-outer-l);
       outline: none;
-      padding: 0.2em 0.5em;
-      font-family: fontra-ui-regular, sans-serif;
-      font-size: 1.1rem;
+      font: var(--ui-text-label-s);
+      letter-spacing: var(--ui-tracking);
+      font-feature-settings: "case" 1;
       resize: none;
+    }
+
+    dialog input[type="text"]:hover,
+    dialog input[type="number"]:hover,
+    dialog input:not([type]):hover {
+      color: var(--text-base-basic-1);
+    }
+
+    dialog input[type="text"]:focus,
+    dialog input[type="number"]:focus,
+    dialog input:not([type]):focus {
+      background-color: var(--surface-base-basic-0);
+      color: var(--text-base-basic-1);
+      border: 1px solid var(--line-color-lime-basic-2);
+    }
+
+    dialog input::placeholder {
+      color: var(--text-base-basic-4);
     }
   `;
 
@@ -218,6 +249,7 @@ export class ModalDialog extends SimpleElement {
 
   setContent(contentElement) {
     contentElement.classList.add("message");
+    stackLabeledFields(contentElement);
     this.dialogContent.replaceWith(contentElement);
     this.dialogContent = contentElement;
   }
@@ -237,9 +269,9 @@ export class ModalDialog extends SimpleElement {
     }
     this.dialogBox.appendChild(this.dialogContent);
 
-    for (const button of this._renderButtons()) {
-      this.dialogBox.appendChild(button);
-    }
+    this.dialogBox.appendChild(
+      html.div({ class: "buttons" }, [...this._renderButtons()])
+    );
 
     if (this._autoDismissTimeout) {
       this._dismissTimeoutID = setTimeout(
@@ -252,15 +284,9 @@ export class ModalDialog extends SimpleElement {
   *_renderButtons() {
     this.defaultButton = undefined;
     this.cancelButton = undefined;
-    for (const [buttonIndex, buttonDef] of enumerate(
-      this._buttonDefs,
-      4 - this._buttonDefs.length
-    )) {
-      const buttonElement = html.input({
-        type: "button",
-        class: `button button-${buttonIndex}`,
+    for (const buttonDef of this._buttonDefs) {
+      const buttonElement = html.createDomElement("text-button", {
         tabindex: -1,
-        value: buttonDef.title,
         onclick: (event) => {
           this._dialogDone(
             buttonDef.getResult
@@ -271,8 +297,14 @@ export class ModalDialog extends SimpleElement {
           );
         },
       });
+      buttonElement.label = buttonDef.title;
+      // The "disabled" class drives the button's disabled state.
+      new MutationObserver(() => {
+        buttonElement.disabled = buttonElement.classList.contains("disabled");
+      }).observe(buttonElement, { attributes: true, attributeFilter: ["class"] });
       if (buttonDef.disabled) {
         buttonElement.classList.add("disabled");
+        buttonElement.disabled = true;
       }
       if (buttonDef.isDefaultButton) {
         buttonElement.classList.add("default");

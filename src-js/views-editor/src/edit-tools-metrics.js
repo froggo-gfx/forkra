@@ -325,7 +325,7 @@ class MetricsBaseTool extends BaseTool {
 
   handleKeyDown(event) {
     if (event.key !== "Tab") {
-      return;
+      return super.handleKeyDown(event);
     }
     event.preventDefault();
     event.stopImmediatePropagation();
@@ -430,8 +430,8 @@ function _drawMiniSideBearings({
   }
 }
 
-class SidebearingTool extends MetricsBaseTool {
-  iconPath = "/images/sidebearingtool.svg";
+export class SidebearingTool extends MetricsBaseTool {
+  iconPath = "tool-spacing";
   identifier = "sidebearing-tool";
 
   constructor(editor) {
@@ -1024,8 +1024,8 @@ registerVisualizationLayerDefinition({
   defaultOn: true,
 });
 
-class KerningTool extends MetricsBaseTool {
-  iconPath = "/images/kerningtool.svg";
+export class KerningTool extends MetricsBaseTool {
+  iconPath = "tool-kerning";
   identifier = "kerning-tool";
 
   constructor(editor) {

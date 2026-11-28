@@ -24,7 +24,36 @@ export async function getFontController(path) {
   return fontController;
 }
 
+function countCalls(object, methodName) {
+  const counter = { calls: 0 };
+  const method = object[methodName].bind(object);
+  object[methodName] = (...args) => {
+    counter.calls++;
+    return method(...args);
+  };
+  return counter;
+}
+
 describe("FontController tests", async () => {
+  it("shares a data request made twice at once", async () => {
+    const fontController = await getFontController(mutatorSansPath);
+    const counter = countCalls(fontController.font, "getKerning");
+    const [first, second] = await Promise.all([
+      fontController.getKerning(),
+      fontController.getKerning(),
+    ]);
+    expect(counter.calls).to.equal(1);
+    expect(first).to.equal(second);
+  });
+
+  it("asks for the root data again on a later initialize", async () => {
+    const fontController = await getFontController(mutatorSansPath);
+    const counter = countCalls(fontController.font, "getGlyphMap");
+    await fontController.initialize(false);
+    expect(counter.calls).to.equal(1);
+    expect(fontController.unitsPerEm).to.equal(1000);
+  });
+
   it("FontController misc", async () => {
     const expectedWeightAxis = {
       name: "weight",

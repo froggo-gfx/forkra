@@ -1,8 +1,22 @@
 import { applicationSettingsController } from "@fontra/core/application-settings.js";
 import { recordChanges } from "@fontra/core/change-recorder.js";
+import { setDesktopPreference } from "@fontra/core/desktop-settings.js";
 import * as html from "@fontra/core/html-utils.js";
 import { translate } from "@fontra/core/localization.js";
-import { rectFromPoints, rectSize, unionRect } from "@fontra/core/rectangle.ts";
+import {
+  deleteSidebearingKey,
+  formatMetricsKeyDisplay,
+  getEffectiveMetricsKey,
+  getSidebearingKey,
+  hasAnySidebearingKey,
+  isMetricsValueStale,
+  isSelfReferenceSameSide,
+  parseMetricsKey,
+  setSidebearingKey,
+  SIDE_METRIC_PROPERTY,
+} from "@fontra/core/metrics-keys.js";
+import { isScrubCancelled } from "@fontra/core/number-scrub.js";
+import { rerouteViewPath } from "@fontra/core/fontra-menus.js";
 import { compute, nameCapture } from "@fontra/core/simple-compute.js";
 import { getDecomposedIdentity } from "@fontra/core/transform.js";
 import {
@@ -10,27 +24,41 @@ import {
   enumerate,
   getCharFromCodePoint,
   makeUPlusStringFromCodePoint,
-  modulo,
   parseSelection,
-  range,
   rgbaToHex,
   round,
   splitGlyphNameExtension,
   throttleCalls,
 } from "@fontra/core/utils.ts";
 import { showMenu } from "@fontra/web-components/menu-panel.js";
+import "@fontra/web-components/input-field-large.js";
+import "@fontra/web-components/icon-button.js";
+import "@fontra/web-components/labeled-toggle.js";
+import "@fontra/web-components/text-button.js";
+import "@fontra/web-components/ui-text-input.js";
 import { dialog, message } from "@fontra/web-components/modal-dialog.js";
 import { Form } from "@fontra/web-components/ui-form.js";
+import LetterspacerPanel from "./panel-letterspacer.js";
+import { formContentsLayoutSignature } from "./panel-ribbon-parameters.js";
+import { translateGlyphOutline } from "./ribbon-editing.js";
 import Panel from "./panel.js";
 
 export default class SelectionInfoPanel extends Panel {
-  identifier = "selection-info";
-  iconPath = "/images/info.svg";
+  static identifier = "selection-info";
+  static iconPath = "info";
+  static tabLabel = "metrics";
 
   constructor(editorController) {
     super(editorController);
     this.throttledUpdate = throttleCalls((senderID) => this.update(senderID), 100);
     this.sceneController = this.editorController.sceneController;
+    this._pendingMetricsKeyEdit = null;
+    this._metricsRowHasKeys = false;
+    this.getBehaviorToggle();
+    this.letterspacerPanel = new LetterspacerPanel(this.editorController);
+    if (this.letterspacerHost) {
+      this.letterspacerHost.appendChild(this.letterspacerPanel);
+    }
 
     this.sceneController.sceneSettingsController.addKeyListener(
       [
@@ -73,47 +101,46 @@ export default class SelectionInfoPanel extends Panel {
 
   getContentElement() {
     this.infoForm = new Form();
-    return html.div(
-      {
-        class: "panel",
-      },
-      [
-        html.div(
-          { class: "panel-section panel-section--flex panel-section--scrollable" },
-          [this.infoForm]
-        ),
-        html.div(
-          { class: "panel-section panel-section--checkbox" },
-          this.getBehaviorElements()
-        ),
-      ]
-    );
+    this.letterspacerHost = html.div({ class: "metrics-host", hidden: true });
+    this.spacingCard = html.div({ class: "card", hidden: true });
+    this.kerningCard = html.div({ class: "card", hidden: true });
+    this.selectionCard = html.div({ class: "card metrics-card--form" }, [
+      this.infoForm,
+    ]);
+    this.cardsElement = html.div({ class: "panel-section--flex card-column" }, [
+      this.spacingCard,
+      this.letterspacerHost,
+      this.kerningCard,
+      this.selectionCard,
+    ]);
+    this._appendStyle(METRICS_PANEL_STYLES);
+    return html.div({ class: "panel" }, [this.cardsElement]);
   }
 
   async toggle(on, focus) {
     if (on) {
-      this.update();
+      await this.update();
+    }
+    if (this.letterspacerPanel?.toggle) {
+      await this.letterspacerPanel.toggle(on, focus);
     }
   }
 
-  getBehaviorElements() {
-    const storageKey = "fontra.selection-info.absolute-value-changes";
-    this.multiEditChangesAreAbsolute = localStorage.getItem(storageKey) === "true";
-    return [
-      html.input({
-        type: "checkbox",
-        id: "behavior-checkbox",
-        checked: this.multiEditChangesAreAbsolute,
-        onchange: (event) => {
-          this.multiEditChangesAreAbsolute = event.target.checked;
-          localStorage.setItem(storageKey, event.target.checked);
-        },
-      }),
-      html.label(
-        { for: "behavior-checkbox" },
-        translate("sidebar.selection-info.multi-source")
-      ),
-    ];
+  getBehaviorToggle() {
+    if (!this._behaviorToggle) {
+      const storageKey = "fontra.selection-info.absolute-value-changes";
+      this.multiEditChangesAreAbsolute = localStorage.getItem(storageKey) === "true";
+      const toggle = html.createDomElement("labeled-toggle", {
+        label: translate("sidebar.selection-info.multi-source"),
+      });
+      toggle.checked = this.multiEditChangesAreAbsolute;
+      toggle.addEventListener("change", () => {
+        this.multiEditChangesAreAbsolute = toggle.checked;
+        setDesktopPreference(storageKey, toggle.checked);
+      });
+      this._behaviorToggle = toggle;
+    }
+    return this._behaviorToggle;
   }
 
   async update(senderInfo) {
@@ -124,12 +151,9 @@ export default class SelectionInfoPanel extends Panel {
         senderInfo?.fieldKeyPath?.[2] !== "name") ||
         senderInfo?.fieldKeyPath?.[0] === "backgroundImage")
     ) {
-      // Don't rebuild, just update the Dimensions field
-      await this.updateDimensions();
       return;
     }
-    if (!this.infoForm.contentElement.offsetParent) {
-      // If the info form is not visible, do nothing
+    if (!this.cardsElement.offsetParent) {
       return;
     }
 
@@ -150,6 +174,21 @@ export default class SelectionInfoPanel extends Panel {
     const varGlyphController =
       await this.sceneController.sceneModel.getSelectedVariableGlyphController();
     const glyphLocked = !!varGlyphController?.glyph.customData["fontra.glyph.locked"];
+
+    const metricsKeyDisplay = {
+      left: await this._getMetricsKeyDisplay(
+        varGlyphController,
+        glyphController,
+        "left"
+      ),
+      right: await this._getMetricsKeyDisplay(
+        varGlyphController,
+        glyphController,
+        "right"
+      ),
+    };
+    // Rebuild when the last key is cleared, or its adornment stays.
+    this._metricsRowHasKeys = !!(metricsKeyDisplay.left || metricsKeyDisplay.right);
 
     if (
       positionedGlyph?.isUndefined &&
@@ -173,144 +212,28 @@ export default class SelectionInfoPanel extends Panel {
     const kerningController = await this.fontController.getKerningController("kern");
 
     const formContents = [];
-    if (glyphName) {
-      formContents.push({
-        type: "header",
-        label: translate("sidebar.selection-info.title"),
-        auxiliaryElement: html.createDomElement("icon-button", {
-          id: "glyphLocking",
-          style: `width: 1.3em; height: 1.3em;`,
-          src:
-            glyphLocked || this.fontController.readOnly
-              ? "/tabler-icons/lock.svg"
-              : "/tabler-icons/lock-open-2.svg",
-          onclick: (event) => this._toggleGlyphLock(varGlyphController.glyph),
-          title: translate(
-            this.fontController.readOnly
-              ? "sidebar.selection-info.glyph-locking.tooltip.read-only"
-              : glyphLocked
-                ? "sidebar.selection-info.glyph-locking.tooltip.unlock"
-                : "sidebar.selection-info.glyph-locking.tooltip.lock"
-          ),
-        }),
+    const showsGlyph = !!(glyphName && instance);
+    const letterspacerWasHidden = this.letterspacerHost.hidden;
+    this.spacingCard.hidden = !showsGlyph;
+    this.kerningCard.hidden = !showsGlyph;
+    this.letterspacerHost.hidden = !showsGlyph;
+    // Cards read the current glyph through this.
+    this._spacingContext = { glyphName, varGlyphController, glyphController };
+    if (showsGlyph) {
+      this._buildSpacingCard({
+        glyphName,
+        codePointsStr,
+        baseCodePointsStr,
+        instance,
+        glyphController,
+        varGlyphController,
+        metricsKeyDisplay,
+        glyphLocked,
       });
-      formContents.push({
-        key: "glyphName",
-        type: "text",
-        label: translate("sidebar.selection-info.glyph-name"),
-        value: glyphName,
-      });
-      formContents.push({
-        key: "unicodes",
-        type: "text",
-        label: translate("sidebar.selection-info.unicode"),
-        value: codePointsStr,
-      });
-      if (baseCodePointsStr) {
-        formContents.push({
-          key: "baseUnicodes",
-          type: "text",
-          label: translate("sidebar.selection-info.base-unicode"),
-          value: baseCodePointsStr,
-        });
-      }
-      if (instance) {
-        formContents.push({
-          type: "edit-number",
-          key: '["xAdvance"]',
-          label: translate("sidebar.selection-info.advance-width"),
-          value: instance.xAdvance,
-          numDigits: 1,
-          evaluateExpression: async (expression) =>
-            await this._evaluateMetricsExpression(
-              expression,
-              varGlyphController,
-              "xAdvance"
-            ),
-          minValue: 0,
-        });
-        formContents.push({
-          type: "edit-number-x-y",
-          key: '["sidebearings"]',
-          label: translate("sidebar.selection-info.sidebearings"),
-          fieldX: {
-            key: '["leftMargin"]',
-            value: glyphController.leftMargin,
-            numDigits: 1,
-            disabled: glyphController.leftMargin == undefined,
-            evaluateExpression: async (expression) =>
-              await this._evaluateMetricsExpression(
-                expression,
-                varGlyphController,
-                "leftMargin"
-              ),
-            getValue: (layerGlyph, layerGlyphController, fieldItem) => {
-              return layerGlyphController.leftMargin;
-            },
-            setValue: (layerGlyph, layerGlyphController, fieldItem, value) => {
-              const translationX = maybeClampValue(
-                value - layerGlyphController.leftMargin,
-                -layerGlyph.xAdvance,
-                undefined
-              );
-              layerGlyph.move(translationX, 0);
-              layerGlyph.xAdvance += translationX;
-            },
-          },
-          fieldY: {
-            key: '["rightMargin"]',
-            value: glyphController.rightMargin,
-            numDigits: 1,
-            evaluateExpression: async (expression) =>
-              await this._evaluateMetricsExpression(
-                expression,
-                varGlyphController,
-                "rightMargin"
-              ),
-            disabled: glyphController.rightMargin == undefined,
-            getValue: (layerGlyph, layerGlyphController, fieldItem) => {
-              return layerGlyphController.rightMargin;
-            },
-            setValue: (layerGlyph, layerGlyphController, fieldItem, value) => {
-              const translationX = maybeClampValue(
-                value - layerGlyphController.rightMargin,
-                -layerGlyph.xAdvance,
-                undefined
-              );
-              layerGlyph.xAdvance += translationX;
-            },
-          },
-        });
-        formContents.push({
-          type: "edit-text-double",
-          key: '["kern-l-r"]',
-          label: translate("sidebar.selection-info.kern-group-l-r"),
-          field1: {
-            key: '["kernLeft"]',
-            value: kerningController.rightPairGroupMapping[glyphName] || "",
-            setValuePlain: (fieldItem, value) => {
-              kerningController.editGroupSide2(glyphName, value.trim());
-            },
-          },
-          field2: {
-            key: '["kernRight"]',
-            value: kerningController.leftPairGroupMapping[glyphName] || "",
-            setValuePlain: (fieldItem, value) => {
-              kerningController.editGroupSide1(glyphName, value.trim());
-            },
-          },
-        });
-      }
+      this._buildKerningCard(glyphName, kerningController);
     }
 
-    const { pointIndices, componentIndices, backgroundImageIndices } =
-      this._getSelection();
-
-    if (glyphController) {
-      formContents.push(
-        ...this._setupDimensionsInfo(glyphController, pointIndices, componentIndices)
-      );
-    }
+    const { componentIndices, backgroundImageIndices } = this._getSelection();
 
     for (const index of backgroundImageIndices) {
       assert(index === 0, "only a single bg image is supported");
@@ -328,10 +251,12 @@ export default class SelectionInfoPanel extends Panel {
         type: "header",
         label: translate("sidebar.user-settings.glyph.background-image"),
         auxiliaryElement: html.createDomElement("icon-button", {
-          style: `width: 1.3em;`,
-          src: "/tabler-icons/refresh.svg",
-          onclick: (event) => this._resetTransformationForBackgroundImage(),
-          title: translate("sidebar.selection-info.component.reset-transformation"),
+          "src": "refresh",
+          "onclick": (event) => this._resetTransformationForBackgroundImage(),
+          "data-tooltip": translate(
+            "sidebar.selection-info.component.reset-transformation"
+          ),
+          "data-tooltipposition": "left",
         }),
       });
 
@@ -413,10 +338,12 @@ export default class SelectionInfoPanel extends Panel {
         type: "header",
         label: translate("sidebar.selection-info.component.transformation"),
         auxiliaryElement: html.createDomElement("icon-button", {
-          style: `width: 1.3em;`,
-          src: "/tabler-icons/refresh.svg",
-          onclick: (event) => this._resetTransformationForComponent(index),
-          title: translate("sidebar.selection-info.component.reset-transformation"),
+          "src": "refresh",
+          "onclick": (event) => this._resetTransformationForComponent(index),
+          "data-tooltip": translate(
+            "sidebar.selection-info.component.reset-transformation"
+          ),
+          "data-tooltipposition": "left",
         }),
       });
 
@@ -496,21 +423,21 @@ export default class SelectionInfoPanel extends Panel {
               },
               [
                 html.createDomElement("icon-button", {
-                  id: "component-axis-options-button",
-                  style: `width: 1.3em;`,
-                  src: "/tabler-icons/menu-2.svg",
-                  onclick: (event) => this.showComponentAxesOptionsMenu(event),
-                  title: translate(
+                  "id": "component-axis-options-button",
+                  "src": "menu-2",
+                  "onclick": (event) => this.showComponentAxesOptionsMenu(event),
+                  "data-tooltip": translate(
                     "sidebar.designspace-navigation.font-axes-view-options-button.tooltip"
                   ),
+                  "data-tooltipposition": "left",
                 }),
                 html.createDomElement("icon-button", {
-                  style: `width: 1.3em;`,
-                  src: "/tabler-icons/refresh.svg",
-                  onclick: (event) => this._resetAxisValuesForComponent(index),
-                  title: translate(
+                  "src": "refresh",
+                  "onclick": (event) => this._resetAxisValuesForComponent(index),
+                  "data-tooltip": translate(
                     "sidebar.selection-info.component.reset-axis-values"
                   ),
+                  "data-tooltipposition": "left",
                 }),
               ]
             ),
@@ -530,16 +457,370 @@ export default class SelectionInfoPanel extends Panel {
       }
     }
 
+    if (formContents[0]?.type === "divider") {
+      formContents.shift();
+    }
+    this.selectionCard.hidden = showsGlyph && !formContents.length;
     if (!formContents.length) {
-      this.infoForm.setFieldDescriptions([
-        { type: "text", value: translate("selection.none") },
-      ]);
+      this._lastFormLayout = null;
+      this.infoForm.setFieldDescriptions(
+        showsGlyph ? [] : [{ type: "text", value: translate("selection.none") }]
+      );
     } else {
-      this.infoForm.setFieldDescriptions(formContents);
+      const layout = formContentsLayoutSignature(formContents);
+      if (layout === this._lastFormLayout) {
+        for (const field of formContents.flatMap((item) =>
+          item.fieldX ? [item.fieldX, item.fieldY] : [item]
+        )) {
+          if (field.key != null && this.infoForm.hasKey(field.key)) {
+            this.infoForm.setValue(field.key, field.value);
+          }
+        }
+      } else {
+        this._lastFormLayout = layout;
+        this.infoForm.setFieldDescriptions(formContents);
+      }
       if (glyphController) {
         await this._setupSelectionInfoHandlers(glyphName);
       }
     }
+
+    // Only the host's show-again rebuild redraws; selection changes must not replace a held control.
+    if (showsGlyph && letterspacerWasHidden) {
+      await this.letterspacerPanel?.update();
+    }
+  }
+
+  _buildSpacingCard({
+    glyphName,
+    codePointsStr,
+    baseCodePointsStr,
+    instance,
+    glyphController,
+    varGlyphController,
+    metricsKeyDisplay,
+    glyphLocked,
+  }) {
+    const editLocked = glyphLocked || this.fontController.readOnly;
+
+    const signature = JSON.stringify({
+      glyphName,
+      codePointsStr,
+      baseCodePointsStr,
+      editLocked,
+      glyphLocked,
+      readOnly: this.fontController.readOnly,
+      metricsKeyDisplay,
+      leftDisabled: glyphController.leftMargin == undefined,
+      rightDisabled: glyphController.rightMargin == undefined,
+    });
+    if (signature === this._spacingSignature && this._metricFields) {
+      const values = {
+        '["xAdvance"]': instance.xAdvance,
+        '["leftMargin"]': metricsKeyDisplay.left ? null : glyphController.leftMargin,
+        '["rightMargin"]': metricsKeyDisplay.right ? null : glyphController.rightMargin,
+      };
+      for (const [key, value] of Object.entries(values)) {
+        const field = this._metricFields[key];
+        if (field && value != null && !field.matches(":focus-within")) {
+          field.value = round(value, 1);
+        }
+      }
+      return;
+    }
+    this._spacingSignature = signature;
+    this._metricFields = {};
+    const context = () => this._spacingContext;
+
+    this._lockButton = html.createDomElement("icon-button", {
+      "class": "metrics-heading-icon",
+      "src": editLocked ? "lock" : "unlock",
+      "onclick": () => this._toggleGlyphLock(context().varGlyphController.glyph),
+      "data-tooltip": translate(
+        this.fontController.readOnly
+          ? "sidebar.selection-info.glyph-locking.tooltip.read-only"
+          : glyphLocked
+            ? "sidebar.selection-info.glyph-locking.tooltip.unlock"
+            : "sidebar.selection-info.glyph-locking.tooltip.lock"
+      ),
+      "data-tooltipposition": "left",
+    });
+
+    const infoPart = (label, value) =>
+      html.span({ class: "metrics-info-part" }, [
+        html.span({}, [label]),
+        html.span({}, [value]),
+      ]);
+    const infoParts = [
+      infoPart(translate("sidebar.selection-info.glyph-name"), glyphName),
+    ];
+    if (codePointsStr) {
+      infoParts.push(
+        infoPart(translate("sidebar.selection-info.unicode"), codePointsStr)
+      );
+    }
+    if (baseCodePointsStr) {
+      infoParts.push(
+        infoPart(translate("sidebar.selection-info.base-unicode"), baseCodePointsStr)
+      );
+    }
+    const infoLine = html.div(
+      { class: "metrics-info" },
+      infoParts.flatMap((part, i) =>
+        i ? [html.span({ class: "dot-separator" }), part] : [part]
+      )
+    );
+
+    const advanceField = this._makeMetricField({
+      type: "edit-number",
+      key: '["xAdvance"]',
+      value: instance.xAdvance,
+      numDigits: 1,
+      evaluateExpression: async (expression) =>
+        await this._evaluateMetricsExpression(
+          expression,
+          context().varGlyphController,
+          "xAdvance"
+        ),
+      minValue: 0,
+    });
+
+    const sideFieldItem = (side) => {
+      const display = metricsKeyDisplay[side];
+      const marginKey = side === "left" ? "leftMargin" : "rightMargin";
+      const margin = glyphController[marginKey];
+      return {
+        key: JSON.stringify([marginKey]),
+        value: display ? formatMetricsKeyDisplay(display.expression) : margin,
+        numDigits: 1,
+        disabled: margin == undefined,
+        evaluateExpression: async (input) =>
+          await this._evaluateSidebearingInput(
+            input,
+            context().varGlyphController,
+            side
+          ),
+        recordExtraChanges: (glyph, layerInfo, value) =>
+          this._recordPendingMetricsKey(glyph, layerInfo, side, value),
+        getValue: (layerGlyph, layerGlyphController) => layerGlyphController[marginKey],
+        setValue: (layerGlyph, layerGlyphController, fieldItem, value) =>
+          side === "left"
+            ? setLeftMarginOnLayer(layerGlyph, layerGlyphController, value)
+            : setRightMarginOnLayer(layerGlyph, layerGlyphController, value),
+      };
+    };
+    const showVariableMenu = (side, position) => {
+      showMenu(
+        [
+          {
+            title: translate(
+              metricsKeyDisplay[side].level === "source"
+                ? "sidebar.selection-info.metrics-key.reset-to-shared"
+                : "sidebar.selection-info.metrics-key.override"
+            ),
+            enabled: () => !editLocked && !!this._currentLayerName(),
+            callback: async () => {
+              await this._toggleMetricsSourceOverride(
+                context().glyphName,
+                context().varGlyphController,
+                side
+              );
+              await this.update();
+            },
+          },
+          {
+            title: translate("sidebar.selection-info.metrics-key.static"),
+            confirmTitle: translate(
+              "sidebar.selection-info.metrics-key.static.confirm"
+            ),
+            enabled: () => !editLocked,
+            callback: async () => {
+              await this._unlinkMetricsKey(
+                context().glyphName,
+                context().varGlyphController,
+                side
+              );
+              await this.update();
+            },
+          },
+        ],
+        position
+      );
+    };
+    const variableButtons = (side) => {
+      const display = metricsKeyDisplay[side];
+      if (!display) {
+        return [];
+      }
+      return [
+        ...(display.stale
+          ? [
+              html.createDomElement("icon-button", {
+                "class": "metrics-update",
+                "src": "refresh",
+                "disabled": editLocked,
+                "data-tooltip": translate(
+                  "sidebar.selection-info.metrics-key.stale.tooltip"
+                ),
+                "data-tooltipposition": "top",
+                "onclick": async () => {
+                  await this._updateMetricsForGlyph(
+                    context().glyphName,
+                    context().varGlyphController,
+                    side
+                  );
+                  await this.update();
+                },
+              }),
+            ]
+          : []),
+      ];
+    };
+    const sideField = (side) => {
+      const field = this._makeMetricField(
+        sideFieldItem(side),
+        side === "left" ? "L" : "R"
+      );
+      if (metricsKeyDisplay[side]) {
+        field.note = formatResolvedMetricsValue(metricsKeyDisplay[side]);
+        // Typing keeps the input's own copy/paste menu.
+        const isTyping = (event) => event.composedPath()[0].tagName === "INPUT";
+        // Focus would start an edit and block the menu.
+        field.addEventListener("mousedown", (event) => {
+          if (event.button === 2 && !isTyping(event)) {
+            event.preventDefault();
+          }
+        });
+        field.addEventListener("contextmenu", (event) => {
+          if (isTyping(event)) {
+            return;
+          }
+          event.preventDefault();
+          showVariableMenu(side, { x: event.clientX, y: event.clientY });
+        });
+      }
+      return html.div({ class: "metrics-side" }, [field, ...variableButtons(side)]);
+    };
+
+    const rows = [
+      html.div({ class: "card-heading-row" }, [
+        html.span({ class: "card-heading" }, ["spacing"]),
+        this._lockButton,
+      ]),
+      infoLine,
+      html.div({ class: "metrics-stack" }, [
+        this._labeled(translate("sidebar.selection-info.advance-width"), advanceField),
+        this._labeled(
+          translate("sidebar.selection-info.sidebearings"),
+          html.div({ class: "field-pair" }, [sideField("left"), sideField("right")])
+        ),
+      ]),
+    ];
+
+    rows.push(this.getBehaviorToggle());
+
+    const [heading, ...body] = rows;
+    this.spacingCard.replaceChildren(
+      heading,
+      html.div({ class: "card-section" }, body)
+    );
+  }
+
+  _buildKerningCard(glyphName, kerningController) {
+    const signature = JSON.stringify([
+      glyphName,
+      kerningController.rightPairGroupMapping[glyphName] ?? null,
+      kerningController.leftPairGroupMapping[glyphName] ?? null,
+    ]);
+    if (
+      signature === this._kerningSignature &&
+      kerningController === this._kerningCardController
+    ) {
+      return;
+    }
+    this._kerningSignature = signature;
+    this._kerningCardController = kerningController;
+    const groupField = (placeholder, tooltip, value, setGroup) => {
+      const field = html.createDomElement("ui-text-input", {
+        "data-tooltip": tooltip,
+        "data-tooltipposition": "top",
+      });
+      field.placeholder = placeholder;
+      field.value = value || "";
+      field.addEventListener("change", () => setGroup(field.value.trim()));
+      return field;
+    };
+    this.kerningCard.replaceChildren(
+      html.div({ class: "card-heading-row" }, [
+        html.span({ class: "card-heading" }, [
+          translate("sidebar.selection-info.kerning-heading"),
+        ]),
+        html.createDomElement("text-button", {
+          label: translate("sidebar.selection-info.go-to-kerning-view"),
+          size: "S",
+          onclick: () => this._goToKerningView(glyphName),
+        }),
+      ]),
+      this._labeled(
+        "Kerning classes",
+        html.div({ class: "field-pair" }, [
+          groupField(
+            "Left side",
+            translate("sidebar.selection-info.kerning-group-left.tooltip"),
+            kerningController.rightPairGroupMapping[glyphName],
+            (v) => kerningController.editGroupSide2(glyphName, v)
+          ),
+          groupField(
+            "Right side",
+            translate("sidebar.selection-info.kerning-group-right.tooltip"),
+            kerningController.leftPairGroupMapping[glyphName],
+            (v) => kerningController.editGroupSide1(glyphName, v)
+          ),
+        ])
+      )
+    );
+  }
+
+  _labeled(label, control) {
+    return html.div({ class: "field-group" }, [
+      html.span({ class: "field-label" }, [label]),
+      control,
+    ]);
+  }
+
+  _makeMetricField(fieldItem, label = "") {
+    const field = html.createDomElement("input-field-large", { label });
+    field.type = "text";
+    field.value =
+      typeof fieldItem.value === "number"
+        ? round(fieldItem.value, fieldItem.numDigits)
+        : fieldItem.value;
+    field.disabled = !!fieldItem.disabled;
+    field.addEventListener("change", (event) =>
+      this._commitMetricField(fieldItem, event.detail.value)
+    );
+    this._metricFields[fieldItem.key] = field;
+    return field;
+  }
+
+  async _commitMetricField(fieldItem, typed) {
+    let value = typed;
+    if (typeof typed === "string") {
+      value = await fieldItem.evaluateExpression(typed);
+    }
+    const number = value != null && typeof value === "object" ? value.value : value;
+    const rejected =
+      value?.error ||
+      (typeof number === "number" &&
+        (!Number.isFinite(number) ||
+          (fieldItem.minValue != undefined && number < fieldItem.minValue)));
+    if (rejected) {
+      await this.update();
+      return;
+    }
+    const glyphName = this.sceneController.sceneSettings.selectedGlyphName;
+    const varGlyph = await this.fontController.getGlyph(glyphName);
+    await this._onFieldChangeForGlyph(glyphName, varGlyph, fieldItem, value);
   }
 
   showComponentAxesOptionsMenu(event) {
@@ -573,6 +854,17 @@ export default class SelectionInfoPanel extends Panel {
     showMenu(menuItems, { x: buttonRect.right, y: buttonRect.bottom });
   }
 
+  _goToKerningView(glyphName) {
+    const url = new URL(window.location);
+    url.hash = "";
+    url.searchParams.set("glyphName", glyphName);
+    url.pathname = rerouteViewPath(url.pathname, "kerning");
+    window.open(
+      url.toString(),
+      `fontra.kerning.${this.editorController.projectIdentifier}`
+    );
+  }
+
   async _toggleGlyphLock(varGlyph) {
     if (varGlyph.customData["fontra.glyph.locked"]) {
       const result = await dialog(
@@ -590,10 +882,8 @@ export default class SelectionInfoPanel extends Panel {
       }
     }
 
-    const iconElement = this.infoForm.shadowRoot.querySelectorAll("#glyphLocking")[0];
-    iconElement.src = varGlyph.customData["fontra.glyph.locked"]
-      ? "/tabler-icons/lock-open-2.svg"
-      : "/tabler-icons/lock.svg";
+    const iconElement = this._lockButton;
+    iconElement.src = varGlyph.customData["fontra.glyph.locked"] ? "unlock" : "lock";
 
     await this.sceneController.editGlyphAndRecordChanges(
       (glyph) => {
@@ -671,39 +961,6 @@ export default class SelectionInfoPanel extends Panel {
     });
   }
 
-  _setupDimensionsInfo(glyphController, pointIndices, componentIndices) {
-    const dimensionsString = this._getDimensionsString(
-      glyphController,
-      pointIndices,
-      componentIndices
-    );
-    const formContents = [];
-    if (dimensionsString) {
-      formContents.push({ type: "divider" });
-      formContents.push({
-        key: "dimensions",
-        type: "text",
-        label: translate("sidebar.selection-info.dimensions"),
-        value: dimensionsString,
-      });
-    }
-    return formContents;
-  }
-
-  async updateDimensions() {
-    const glyphController =
-      await this.sceneController.sceneModel.getSelectedStaticGlyphController();
-    const { pointIndices, componentIndices } = this._getSelection();
-    const dimensionsString = this._getDimensionsString(
-      glyphController,
-      pointIndices,
-      componentIndices
-    );
-    if (this.infoForm.hasKey("dimensions")) {
-      this.infoForm.setValue("dimensions", dimensionsString);
-    }
-  }
-
   _getSelection() {
     const { point, component, componentOrigin, componentTCenter, backgroundImage } =
       parseSelection(this.sceneController.selection);
@@ -720,82 +977,6 @@ export default class SelectionInfoPanel extends Panel {
       componentIndices,
       backgroundImageIndices: backgroundImage || [],
     };
-  }
-
-  _getDimensionsString(glyphController, pointIndices, componentIndices) {
-    if (pointIndices.length === 1 && componentIndices.length === 0) {
-      const handleDeltaString = this._getHandleDeltaString(
-        glyphController,
-        pointIndices
-      );
-      if (handleDeltaString) {
-        return handleDeltaString;
-      }
-    }
-
-    const selectionRects = [];
-    if (pointIndices.length) {
-      const instance = glyphController.instance;
-      const selRect = rectFromPoints(
-        pointIndices.map((i) => instance.path.getPoint(i)).filter((point) => !!point)
-      );
-      if (selRect) {
-        selectionRects.push(selRect);
-      }
-    }
-    for (const componentIndex of componentIndices) {
-      const component = glyphController.components[componentIndex];
-      if (!component || !component.controlBounds) {
-        continue;
-      }
-      selectionRects.push(component.bounds);
-    }
-    if (!selectionRects.length && glyphController?.controlBounds) {
-      selectionRects.push(glyphController.bounds);
-    }
-    if (selectionRects.length) {
-      const selectionBounds = unionRect(...selectionRects);
-      let { width, height } = rectSize(selectionBounds);
-      width = round(width, 1);
-      height = round(height, 1);
-      return `↔ ${width} ↕ ${height}`;
-    }
-  }
-
-  _getHandleDeltaString(glyphController, pointIndices) {
-    if (pointIndices?.length !== 1) {
-      return null;
-    }
-    const path = glyphController.path;
-    const point = path.getPoint(pointIndices[0]);
-    if (!point) {
-      return null;
-    }
-    const { x, y, type } = point;
-    if (!type) {
-      return null;
-    }
-    const [contourIndex, pointIndex] = path.getContourAndPointIndex(pointIndices[0]);
-    const numPoints = path.getNumPointsOfContour(contourIndex);
-    const { isClosed } = path.contourInfo[contourIndex];
-
-    const wrap = isClosed ? modulo : (i, n) => (i >= 0 && i < n ? i : null);
-
-    const neighborIndices = [
-      wrap(pointIndex - 1, numPoints),
-      wrap(pointIndex + 1, numPoints),
-    ].filter((i) => i !== null);
-
-    const neighborPoints = neighborIndices
-      .map((i) => path.getContourPoint(contourIndex, i))
-      .filter((point) => !point.type);
-
-    if (neighborPoints.length === 1) {
-      const { x: baseX, y: baseY } = neighborPoints[0];
-      const dx = x - baseX;
-      const dy = y - baseY;
-      return `↔ ${dx} ↕ ${dy}`;
-    }
   }
 
   async _setupSelectionInfoHandlers(glyphName) {
@@ -855,6 +1036,10 @@ export default class SelectionInfoPanel extends Panel {
       if (valueStream) {
         // Continuous changes (eg. slider drag)
         for await (const value of valueStream) {
+          // Abandoned drags commit nothing; the rollback restores the glyph.
+          if (isScrubCancelled(value)) {
+            return;
+          }
           for (const { layerGlyph, layerGlyphController, orgValue } of layerInfo) {
             if (orgValue !== undefined) {
               setFieldValue(layerGlyph, layerGlyphController, fieldItem, orgValue); // Ensure getting the correct undo change
@@ -894,7 +1079,14 @@ export default class SelectionInfoPanel extends Panel {
     }, senderInfo);
 
     if (["xAdvance", "leftMargin", "rightMargin"].includes(changePath[0])) {
-      this._updateGlyphMetrics(glyphName, changePath[0]);
+      // update() skips our own changes, so the keyed field is rebuilt here.
+      const varGlyph =
+        await this.sceneController.sceneModel.getSelectedVariableGlyphController();
+      if (this._metricsRowHasKeys || this._glyphHasMetricsKeys(varGlyph)) {
+        await this.update();
+      } else {
+        this._updateGlyphMetrics(glyphName, changePath[0]);
+      }
     }
   }
 
@@ -910,76 +1102,251 @@ export default class SelectionInfoPanel extends Panel {
     );
 
     const keyToUpdata = keyMap[changedKey];
-    const fieldKey = JSON.stringify([keyToUpdata]);
-    this.infoForm.setValue(fieldKey, glyphController[keyToUpdata]);
+    const field = this._metricFields?.[JSON.stringify([keyToUpdata])];
+    if (field) {
+      field.value = round(glyphController[keyToUpdata], 1);
+    }
   }
 
   async _evaluateMetricsExpression(expression, varGlyphController, metricProperty) {
-    const sidebearingOpposites = {
-      leftMargin: "rightMargin",
-      rightMargin: "leftMargin",
-    };
+    const { mainLayerName, locations } = this._getEditingLocations(varGlyphController);
+    return await resolveMetricsExpression(
+      this.fontController,
+      expression,
+      metricProperty,
+      locations,
+      mainLayerName
+    );
+  }
 
-    let value = Number(expression);
-    if (!isNaN(value)) {
-      return value;
+  _glyphHasMetricsKeys(varGlyphController) {
+    return glyphHasAnyMetricsKey(varGlyphController?.glyph);
+  }
+
+  async _resolveMetricsKeysForGlyph(glyphName, varGlyphController) {
+    return await resolveMetricsKeysForGlyph(
+      this.fontController,
+      glyphName,
+      varGlyphController
+    );
+  }
+
+  // Seeded from the shared expression so the value does not jump. editLayerName is set only for an explicitly chosen layer.
+  _currentLayerName() {
+    return (
+      this.sceneController.sceneSettings.editLayerName ||
+      this.sceneController.sceneModel.getSelectedPositionedGlyph()?.glyph?.layerName
+    );
+  }
+
+  async _toggleMetricsSourceOverride(glyphName, varGlyphController, side) {
+    if (this.fontController.readOnly) {
+      return;
+    }
+    const layerName = this._currentLayerName();
+    const layerGlyph = varGlyphController.glyph.layers[layerName]?.glyph;
+    if (!layerGlyph) {
+      return;
+    }
+    const isOverridden = getSidebearingKey(layerGlyph, side) !== undefined;
+    const sharedExpression = getSidebearingKey(varGlyphController.glyph, side);
+
+    if (!isOverridden && sharedExpression === undefined) {
+      return;
     }
 
-    const { names, namespace } = nameCapture(
-      this.fontController.glyphMap,
-      (nameObject, name) =>
-        nameObject[name] ||
-        (sidebearingOpposites[metricProperty] &&
-          name.endsWith("!") &&
-          nameObject[name.slice(0, -1)])
-          ? 1
-          : undefined
+    await this.sceneController.editNamedGlyphAndRecordChanges(glyphName, (glyph) => {
+      const targetLayerGlyph = glyph.layers[layerName]?.glyph;
+      if (!targetLayerGlyph) {
+        return "metric variable source override";
+      }
+      if (isOverridden) {
+        deleteSidebearingKey(targetLayerGlyph, side);
+        return "reset metric variable to shared";
+      }
+      setSidebearingKey(targetLayerGlyph, side, sharedExpression);
+      return "override metric variable for source";
+    });
+  }
+
+  // Remove the source override before the shared key, keeping the applied margin.
+  async _unlinkMetricsKey(glyphName, varGlyphController, side) {
+    if (this.fontController.readOnly) {
+      return;
+    }
+    const layerName = this._currentLayerName();
+    const effective = getEffectiveMetricsKey(
+      varGlyphController.glyph,
+      varGlyphController.glyph.layers[layerName]?.glyph,
+      side
+    );
+    if (!effective) {
+      return;
+    }
+
+    await this.sceneController.editNamedGlyphAndRecordChanges(glyphName, (glyph) => {
+      if (effective.level === "source") {
+        deleteSidebearingKey(glyph.layers[layerName]?.glyph, side);
+      } else {
+        deleteSidebearingKey(glyph, side);
+      }
+      return "unlink metric variable";
+    });
+  }
+
+  async _updateMetricsForGlyph(glyphName, varGlyphController, side) {
+    if (this.fontController.readOnly) {
+      return;
+    }
+    const pending = (
+      await this._resolveMetricsKeysForGlyph(glyphName, varGlyphController)
+    ).filter((item) => item.side === side);
+    if (!pending.length) {
+      return;
+    }
+
+    const layerControllers = {};
+    for (const { layerName } of pending) {
+      if (layerControllers[layerName]) {
+        continue;
+      }
+      layerControllers[layerName] = await this.fontController.getLayerGlyphController(
+        glyphName,
+        layerName,
+        varGlyphController.getSourceIndexForLayerName(layerName)
+      );
+    }
+
+    await this.sceneController.editNamedGlyphAndRecordChanges(glyphName, (glyph) => {
+      for (const { layerName, side, value } of pending) {
+        const layerGlyph = glyph.layers[layerName]?.glyph;
+        if (!layerGlyph) {
+          continue;
+        }
+        MARGIN_SETTERS[side](layerGlyph, layerControllers[layerName], value);
+      }
+      return "update sidebearings";
+    });
+  }
+
+  // Resolved live, which also detects staleness.
+  async _getMetricsKeyDisplay(varGlyphController, glyphController, side) {
+    if (!varGlyphController || !glyphController) {
+      return null;
+    }
+    const layerName = this._currentLayerName();
+    const layerGlyph = varGlyphController.glyph.layers[layerName]?.glyph;
+    const effective = getEffectiveMetricsKey(
+      varGlyphController.glyph,
+      layerGlyph,
+      side
+    );
+    if (!effective) {
+      return null;
+    }
+
+    const metricProperty = SIDE_METRIC_PROPERTY[side];
+    const { mainLayerName, locations } = this._getEditingLocations(varGlyphController);
+    const result = await resolveMetricsExpression(
+      this.fontController,
+      effective.expression,
+      metricProperty,
+      locations,
+      mainLayerName
     );
 
-    try {
-      const dummyResult = compute(expression, undefined, namespace);
-    } catch (e) {
-      return { error: e.message };
+    if (result?.error) {
+      return { ...effective, resolvedValue: undefined, error: result.error };
     }
-
-    const { mainLayerName, locations } = this._getEditingLocations(varGlyphController);
-
-    const layerVariables = {};
-    for (const name of names) {
-      const referencedGlyphName = name.endsWith("!") ? name.slice(0, -1) : name;
-      const referencedGlyph = await this.fontController.getGlyph(referencedGlyphName);
-      for (const [layerName, location] of Object.entries(locations)) {
-        const instanceController = await referencedGlyph.instantiateController(
-          location,
-          layerName
-        );
-        if (!layerVariables[layerName]) {
-          layerVariables[layerName] = {};
-        }
-        layerVariables[layerName][referencedGlyphName] =
-          instanceController[metricProperty];
-        if (name.endsWith("!") && sidebearingOpposites[metricProperty]) {
-          layerVariables[layerName][referencedGlyphName + "!"] =
-            instanceController[sidebearingOpposites[metricProperty]];
-        }
-      }
-    }
-
+    const resolvedValue = typeof result === "number" ? result : result?.value;
+    const appliedValue = glyphController[metricProperty];
     return {
-      getValue: (layerName) => {
-        try {
-          return ensureFiniteNumber(
-            compute(expression, undefined, layerVariables[layerName])
-          );
-        } catch (e) {
-          console.error(e);
-        }
-        return 0;
-      },
-      value: ensureFiniteNumber(
-        compute(expression, undefined, layerVariables[mainLayerName])
-      ),
+      ...effective,
+      resolvedValue,
+      appliedValue,
+      stale: isMetricsValueStale(appliedValue, resolvedValue),
     };
+  }
+
+  // A leading "=" makes a persistent link; anything else is one-shot.
+  async _evaluateSidebearingInput(input, varGlyphController, side) {
+    const metricProperty = SIDE_METRIC_PROPERTY[side];
+    const parsed = parseMetricsKey(input);
+
+    if (parsed.error) {
+      this._pendingMetricsKeyEdit = null;
+      return { error: parsed.error };
+    }
+
+    if (!parsed.isKey) {
+      // Numbers break the link at this field's level.
+      this._pendingMetricsKeyEdit = { side, action: "clear" };
+      return await this._evaluateMetricsExpression(
+        input,
+        varGlyphController,
+        metricProperty
+      );
+    }
+
+    const result = await this._evaluateMetricsExpression(
+      parsed.expression,
+      varGlyphController,
+      metricProperty
+    );
+    if (result?.error) {
+      this._pendingMetricsKeyEdit = null;
+      return result;
+    }
+
+    this._pendingMetricsKeyEdit = {
+      side,
+      action: "set",
+      expression: parsed.expression,
+    };
+    return result;
+  }
+
+  // Inside applyNewValue's recordChanges: key and margin in one undo step.
+  _recordPendingMetricsKey(glyph, layerInfo, side, value) {
+    const pending = this._pendingMetricsKeyEdit;
+    this._pendingMetricsKeyEdit = null;
+
+    // Arrows and scrubs write numbers, which break the link.
+    const edit =
+      pending?.side === side
+        ? pending
+        : typeof value === "number"
+          ? { side, action: "clear" }
+          : null;
+    if (!edit) {
+      return;
+    }
+
+    const overriddenLayerNames = layerInfo
+      .map(({ layerName }) => layerName)
+      .filter(
+        (layerName) =>
+          getSidebearingKey(glyph.layers[layerName]?.glyph, side) !== undefined
+      );
+
+    if (edit.action === "clear") {
+      if (overriddenLayerNames.length) {
+        for (const layerName of overriddenLayerNames) {
+          deleteSidebearingKey(glyph.layers[layerName].glyph, side);
+        }
+      } else {
+        deleteSidebearingKey(glyph, side);
+      }
+      return;
+    }
+
+    if (overriddenLayerNames.length) {
+      for (const layerName of overriddenLayerNames) {
+        setSidebearingKey(glyph.layers[layerName].glyph, side, edit.expression);
+      }
+    } else {
+      setSidebearingKey(glyph, side, edit.expression);
+    }
   }
 
   _getEditingLocations(varGlyphController) {
@@ -1124,6 +1491,7 @@ function applyNewValue(glyph, layerInfo, value, fieldItem, absolute) {
         );
       }
     }
+    fieldItem.recordExtraChanges?.(glyph, layerInfo, value);
   });
 }
 
@@ -1135,6 +1503,231 @@ function maybeClampValue(value, min, max) {
     value = Math.min(value, max);
   }
   return value;
+}
+
+// Left first: moving the left margin translates the outline.
+export async function resolveMetricsKeysForGlyph(
+  fontController,
+  glyphName,
+  varGlyphController
+) {
+  const glyph = varGlyphController.glyph;
+  const pending = { left: [], right: [] };
+
+  for (const source of varGlyphController.sources) {
+    if (source.inactive) {
+      continue;
+    }
+    const layerName = source.layerName;
+    const layerGlyph = glyph.layers[layerName]?.glyph;
+    if (!layerGlyph) {
+      continue;
+    }
+    const location = varGlyphController.getSourceLocation(source);
+
+    for (const side of ["left", "right"]) {
+      const effective = getEffectiveMetricsKey(glyph, layerGlyph, side);
+      if (!effective) {
+        continue;
+      }
+      if (isSelfReferenceSameSide(effective.expression, glyphName)) {
+        continue;
+      }
+      const result = await resolveMetricsExpression(
+        fontController,
+        effective.expression,
+        SIDE_METRIC_PROPERTY[side],
+        { [layerName]: location },
+        layerName
+      );
+      if (result?.error) {
+        // A missing reference leaves that side alone.
+        console.warn(
+          `metrics key for ${glyphName}/${layerName}/${side}: ${result.error}`
+        );
+        continue;
+      }
+      const value = typeof result === "number" ? result : result?.value;
+      if (!Number.isFinite(value)) {
+        continue;
+      }
+      pending[side].push({ layerName, side, value });
+    }
+  }
+
+  return [...pending.left, ...pending.right];
+}
+
+export function glyphHasAnyMetricsKey(glyph) {
+  if (!glyph) {
+    return false;
+  }
+  if (hasAnySidebearingKey(glyph)) {
+    return true;
+  }
+  return Object.values(glyph.layers).some((layer) => hasAnySidebearingKey(layer.glyph));
+}
+
+// Shows the actual value, not the linked target.
+function formatResolvedMetricsValue(keyDisplay) {
+  if (keyDisplay.error) {
+    return "?";
+  }
+  const applied = keyDisplay.stale ? keyDisplay.appliedValue : keyDisplay.resolvedValue;
+  if (applied == undefined) {
+    return "?";
+  }
+  return String(round(applied, 1));
+}
+
+function formatPendingMetricsValue(keyDisplay) {
+  if (!keyDisplay.stale || keyDisplay.resolvedValue == undefined) {
+    return undefined;
+  }
+  return `→ ${round(keyDisplay.resolvedValue, 1)}`;
+}
+
+// No outline and no advance: no margin (would write NaN).
+function layerHasMargin(layerGlyph, layerGlyphController, metricProperty) {
+  return (
+    Number.isFinite(layerGlyph?.xAdvance) &&
+    Number.isFinite(layerGlyphController?.[metricProperty])
+  );
+}
+
+export function setLeftMarginOnLayer(layerGlyph, layerGlyphController, value) {
+  if (
+    !Number.isFinite(value) ||
+    !layerHasMargin(layerGlyph, layerGlyphController, "leftMargin")
+  ) {
+    return false;
+  }
+  const translationX = maybeClampValue(
+    value - layerGlyphController.leftMargin,
+    -layerGlyph.xAdvance,
+    undefined
+  );
+  translateGlyphOutline(layerGlyph, translationX);
+  layerGlyph.xAdvance += translationX;
+  return true;
+}
+
+export function setRightMarginOnLayer(layerGlyph, layerGlyphController, value) {
+  if (
+    !Number.isFinite(value) ||
+    !layerHasMargin(layerGlyph, layerGlyphController, "rightMargin")
+  ) {
+    return false;
+  }
+  const translationX = maybeClampValue(
+    value - layerGlyphController.rightMargin,
+    -layerGlyph.xAdvance,
+    undefined
+  );
+  layerGlyph.xAdvance += translationX;
+  return true;
+}
+
+export const MARGIN_SETTERS = Object.freeze({
+  left: setLeftMarginOnLayer,
+  right: setRightMarginOnLayer,
+});
+
+export async function resolveMetricsExpression(
+  fontController,
+  expression,
+  metricProperty,
+  locations,
+  mainLayerName
+) {
+  const sidebearingOpposites = {
+    leftMargin: "rightMargin",
+    rightMargin: "leftMargin",
+  };
+
+  const numericValue = Number(expression);
+  if (!isNaN(numericValue)) {
+    return numericValue;
+  }
+
+  const { names, namespace } = nameCapture(
+    fontController.glyphMap,
+    (nameObject, name) =>
+      nameObject[name] ||
+      (sidebearingOpposites[metricProperty] &&
+        name.endsWith("!") &&
+        nameObject[name.slice(0, -1)])
+        ? 1
+        : undefined
+  );
+
+  try {
+    compute(expression, undefined, namespace);
+  } catch (e) {
+    return { error: e.message };
+  }
+
+  const layerVariables = {};
+  for (const name of names) {
+    const referencedGlyphName = name.endsWith("!") ? name.slice(0, -1) : name;
+    const referencedGlyph = await fontController.getGlyph(referencedGlyphName);
+    if (!referencedGlyph) {
+      return { error: `unknown glyph: ${referencedGlyphName}` };
+    }
+    for (const [layerName, location] of Object.entries(locations)) {
+      const getGlyphFunc = fontController.getGlyph.bind(fontController);
+      // Name the layer only if the glyph has it; otherwise interpolate at the location.
+      const referencedLayerName =
+        layerName in (referencedGlyph.layers || {}) ? layerName : undefined;
+      const instanceController = await referencedGlyph.instantiateController(
+        location,
+        referencedLayerName,
+        getGlyphFunc
+      );
+      if (!instanceController) {
+        return {
+          error: `cannot resolve ${referencedGlyphName} at this location`,
+        };
+      }
+      if (!layerVariables[layerName]) {
+        layerVariables[layerName] = {};
+      }
+      layerVariables[layerName][referencedGlyphName] =
+        instanceController[metricProperty];
+      if (name.endsWith("!") && sidebearingOpposites[metricProperty]) {
+        layerVariables[layerName][referencedGlyphName + "!"] =
+          instanceController[sidebearingOpposites[metricProperty]];
+      }
+    }
+  }
+
+  // The main layer may be missing (e.g. at startup); use any resolved layer.
+  const mainVariables =
+    layerVariables[mainLayerName] || Object.values(layerVariables)[0];
+  if (!mainVariables) {
+    return { error: `cannot resolve at this location: ${expression}` };
+  }
+
+  let mainValue;
+  try {
+    mainValue = ensureFiniteNumber(compute(expression, undefined, mainVariables));
+  } catch (e) {
+    return { error: e.message };
+  }
+
+  return {
+    getValue: (layerName) => {
+      try {
+        return ensureFiniteNumber(
+          compute(expression, undefined, layerVariables[layerName] || mainVariables)
+        );
+      } catch (e) {
+        console.error(e);
+      }
+      return 0;
+    },
+    value: mainValue,
+  };
 }
 
 function makeCodePointsString(codePoints) {
@@ -1155,3 +1748,61 @@ function ensureFiniteNumber(value, fallback = 0) {
 }
 
 customElements.define("panel-selection-info", SelectionInfoPanel);
+
+const METRICS_PANEL_STYLES = `
+  .card[hidden],
+  .metrics-host[hidden] {
+    display: none;
+  }
+
+  .metrics-card--form {
+    padding: 8px;
+  }
+
+  .metrics-heading-icon,
+  .metrics-update {
+    width: 16px;
+    height: 16px;
+  }
+
+  .metrics-info {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding-bottom: 8px;
+    border-bottom: 1px solid var(--line-base-basic-1);
+    font: var(--ui-text-label-s);
+    letter-spacing: var(--ui-tracking);
+    font-feature-settings: "case" 1;
+    color: var(--text-base-basic-3);
+    white-space: nowrap;
+    overflow: hidden;
+  }
+
+  .metrics-info-part {
+    display: flex;
+    gap: 4px;
+    min-width: 0;
+  }
+
+  .metrics-stack {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .metrics-side {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+  }
+
+  .metrics-side > input-field-large {
+    flex: 1 1 0;
+    min-width: 0;
+  }
+
+  .metrics-side > icon-button {
+    flex: none;
+  }
+`;

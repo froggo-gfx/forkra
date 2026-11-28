@@ -445,10 +445,11 @@ class AxisBox extends HTMLElement {
         translate("axes.axis-values"),
       ]),
       html.createDomElement("icon-button", {
-        class: "fontra-ui-font-info-axes-panel-axis-box-delete",
-        src: "/tabler-icons/trash.svg",
-        onclick: (event) => this.deleteAxis(this.axisIndex),
-        title: translate("axes.delete-axis"),
+        "class": "fontra-ui-font-info-axes-panel-axis-box-delete",
+        "src": "delete",
+        "onclick": (event) => this.deleteAxis(this.axisIndex),
+        "data-tooltip": translate("axes.delete-axis.tooltip"),
+        "data-tooltipposition": "left",
       }),
 
       html.div(

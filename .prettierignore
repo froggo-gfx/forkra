@@ -1,3 +1,6 @@
 # Ignore .fontra font project, they contain .json files that should not be reformatted
 
 *.fontra
+
+# Cache of a code-graph tool
+src-js/graphify-out

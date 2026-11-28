@@ -1,4 +1,5 @@
 import { translate } from "./localization.js";
+import { defaultShortCuts } from "./default-shortcuts.js";
 import { ObservableController } from "./observable-object.ts";
 import {
   assert,
@@ -23,7 +24,65 @@ let actionsByBaseKey = undefined;
 
 const actionInfoController = new ObservableController({});
 const actionCallbacks = {};
+// Retired actions stay inert even if another tab restores old records.
+const retiredActionIdentifiers = new Set([
+  "actions.glyph-editor-appearance.fontra.distance-angle",
+  "actions.glyph-editor-appearance.fontra.manhattan-distance",
+  "actions.glyph-editor-appearance.fontra.ribbon.width-shading",
+  "actions.glyph-editor-appearance.fontra.skeleton.width-shading",
+  "action.realtime.width-stop",
+  "action.realtime.insertion-point",
+]);
+const renamedActionParts = {
+  "rib-tangent": "edge-point-tangent",
+  "fixed-rib-compress": "fixed-edge-point-compress",
+  "fixed-rib": "fixed-edge-point",
+  "independent-rib": "independent-edge-point",
+  "realize-skeleton-contours": "realize-ribbon-contours",
+  "convert-contour-to-skeleton": "convert-contour-to-ribbon",
+  "skeleton-pen-tool": "ribbon-pen-tool",
+  "skeleton-settings": "presets",
+  "ribbon-settings": "presets",
+};
+
+function currentActionIdentifier(id) {
+  for (const [oldPart, newPart] of Object.entries(renamedActionParts)) {
+    if (id.endsWith(`.${oldPart}`)) return id.slice(0, -oldPart.length) + newPart;
+  }
+  return id
+    .replace(
+      "actions.glyph-editor-appearance.fontra.skeleton.",
+      "actions.glyph-editor-appearance.fontra.ribbon."
+    )
+    .replace(".ribbon.rib-points", ".ribbon.edge-point-points");
+}
+
 actionInfoController.synchronizeWithLocalStorage("fontra-actions-", true);
+// Settings can open before the editor has registered the renamed commands.
+for (const [oldId, info] of Object.entries(actionInfoController.model)) {
+  const id = currentActionIdentifier(oldId);
+  if (id === oldId) continue;
+  const current = actionInfoController.model[id];
+  if (!current) {
+    const titleKey = currentActionIdentifier(info.titleKey || oldId)
+      .replaceAll("skeleton", "ribbon")
+      .replaceAll("Skeleton", "Ribbon")
+      .replace(/\bribs\b/g, "edge points");
+    actionInfoController.synchronizeItemWithLocalStorage(id, { ...info, titleKey });
+  } else if (
+    current.customShortCuts === undefined &&
+    info.customShortCuts !== undefined
+  ) {
+    actionInfoController.model[id] = {
+      ...current,
+      customShortCuts: info.customShortCuts,
+    };
+  }
+  if (info.customShortCuts !== undefined) {
+    // Consume the old binding so a later reset cannot resurrect it.
+    actionInfoController.model[oldId] = { ...info, customShortCuts: undefined };
+  }
+}
 actionInfoController.addListener((event) => {
   actionsByBaseKey = undefined;
 });
@@ -42,6 +101,8 @@ export function registerAction(
 const topicSortIndices = {};
 
 export function registerActionInfo(actionIdentifier, actionInfo) {
+  if (retiredActionIdentifiers.has(actionIdentifier)) return;
+  const storedActionInfo = getActionInfo(actionIdentifier);
   actionInfoController.synchronizeItemWithLocalStorage(actionIdentifier, actionInfo);
   // We only want customShortCuts to be changable, so we'll reset everything
   // except customShortCuts
@@ -52,7 +113,6 @@ export function registerActionInfo(actionIdentifier, actionInfo) {
     actionInfo.sortIndex === undefined
       ? topicSortIndices[actionInfo.topic]
       : actionInfo.sortIndex;
-  const storedActionInfo = getActionInfo(actionIdentifier);
   actionInfoController.model[actionIdentifier] = {
     ...actionInfo,
     customShortCuts: storedActionInfo?.customShortCuts,
@@ -71,17 +131,38 @@ export function registerActionCallbacks(
 }
 
 export function setCustomShortCuts(actionIdentifier, customShortCuts) {
+  actionIdentifier = currentActionIdentifier(actionIdentifier);
   const actionInfo = actionInfoController.model[actionIdentifier];
   assert(actionInfo, `unknown actionIdentifier: ${actionIdentifier}`);
   actionInfoController.model[actionIdentifier] = { ...actionInfo, customShortCuts };
 }
 
+export function addActionInfoListener(listener) {
+  actionInfoController.addListener(listener);
+}
+
 export function getActionIdentifiers() {
-  return Object.keys(actionInfoController.model);
+  return Object.keys(actionInfoController.model).filter(
+    (id) => !retiredActionIdentifiers.has(id) && currentActionIdentifier(id) === id
+  );
 }
 
 export function getActionInfo(actionIdentifier) {
-  return actionInfoController.model[actionIdentifier];
+  actionIdentifier = currentActionIdentifier(actionIdentifier);
+  return retiredActionIdentifiers.has(actionIdentifier)
+    ? undefined
+    : actionInfoController.model[actionIdentifier];
+}
+
+// Views only run actions they registered callbacks for. These are the only non-kerning actions the kerning view registers (a test checks).
+const kerningOwnActions = /^actions?\.kerning\./;
+const kerningSharedActions =
+  /^action\.(undo|redo|zoom-in|zoom-out|zoom-fit-selection|lock-background-images|export-as\..+)$/;
+
+export function actionsCanCollide(actionA, actionB) {
+  const ownA = kerningOwnActions.test(actionA);
+  const ownB = kerningOwnActions.test(actionB);
+  return ownA === ownB || kerningSharedActions.test(ownA ? actionB : actionA);
 }
 
 export function getActionTitle(actionIdentifier, args = "") {
@@ -139,7 +220,13 @@ export const shortCutModifierMap = {
 
 export function getShortCuts(actionIdentifier) {
   const actionInfo = getActionInfo(actionIdentifier);
-  return actionInfo?.customShortCuts || actionInfo?.defaultShortCuts || [];
+  if (!actionInfo) return [];
+  return (
+    actionInfo.customShortCuts ||
+    defaultShortCuts[currentActionIdentifier(actionIdentifier)] ||
+    actionInfo.defaultShortCuts ||
+    []
+  );
 }
 
 export function getShortCut(actionIdentifier) {
@@ -191,6 +278,15 @@ export function doPerformAction(actionIdentifier, event) {
   const { enabled, callback } = actionCallbacks[actionIdentifier];
   callback(event);
   return true;
+}
+
+export async function performActionAsync(actionIdentifier, event) {
+  if (!canPerformAction(actionIdentifier)) {
+    const error = new Error("disabled-command");
+    error.code = "disabled-command";
+    throw error;
+  }
+  return await actionCallbacks[actionIdentifier].callback(event);
 }
 
 export function getActionIdentifierFromKeyEvent(event) {
@@ -294,8 +390,8 @@ function loadActionsByBaseKey() {
     return;
   }
   actionsByBaseKey = {};
-  for (const [actionIdentifier, action] of Object.entries(actionInfoController.model)) {
-    for (const shortCut of action.customShortCuts || action.defaultShortCuts || []) {
+  for (const actionIdentifier of getActionIdentifiers()) {
+    for (const shortCut of getShortCuts(actionIdentifier)) {
       if (!actionsByBaseKey[shortCut.baseKey]) {
         actionsByBaseKey[shortCut.baseKey] = [];
       }
@@ -305,6 +401,46 @@ function loadActionsByBaseKey() {
 }
 
 const modifierProperties = ["metaKey", "ctrlKey", "shiftKey", "altKey"];
+
+export function eventMatchesActionShortCut(actionIdentifier, event) {
+  const shortCuts = getShortCuts(actionIdentifier);
+  if (!shortCuts?.length) {
+    return false;
+  }
+  const baseKey = getBaseKeyFromKeyEvent(event);
+  return shortCuts.some(
+    (shortCut) =>
+      shortCut?.baseKey &&
+      shortCut.baseKey === baseKey &&
+      matchEventModifiers(shortCut, event)
+  );
+}
+
+// On key up the modifiers may have changed, so only the base key is matched.
+export function eventMatchesActionBaseKey(actionIdentifier, event) {
+  const shortCuts = getShortCuts(actionIdentifier);
+  if (!shortCuts?.length) {
+    return false;
+  }
+  const baseKey = getBaseKeyFromKeyEvent(event);
+  return shortCuts.some((shortCut) => shortCut?.baseKey === baseKey);
+}
+
+// Matches the release of a held key. The physical key is checked first, since Alt+Shift can switch layout mid-hold.
+// Alt is suppressed during a hold: on Windows a lone Alt press moves focus to the menu bar and the release is lost.
+// `actionIdentifier` may be null; then the code alone decides.
+export function makeHoldKeyRelease(actionIdentifier, keyDownEvent) {
+  const code = keyDownEvent?.code;
+  return (event) => {
+    if (event.key === "Alt") {
+      event.preventDefault();
+    }
+    if (code && event.code === code) {
+      return true;
+    }
+    return !!actionIdentifier && eventMatchesActionBaseKey(actionIdentifier, event);
+  };
+}
 
 function matchEventModifiers(shortCut, event) {
   const expectedModifiers = { ...shortCut };

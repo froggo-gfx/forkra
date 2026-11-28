@@ -12,6 +12,9 @@ import { VarPackedPath } from "@fontra/core/var-path.js";
 import * as vector from "@fontra/core/vector.js";
 import { constrainHorVerDiag } from "./edit-behavior.js";
 import { BaseTool, shouldInitiateDrag } from "./edit-tools-base.js";
+import { recordRibbonContourIndexShift } from "./ribbon-editing.js";
+
+import { SnappingSession } from "./snapping-interactions.js";
 
 export class PenTool {
   identifier = "pen-tool";
@@ -19,7 +22,7 @@ export class PenTool {
 }
 
 export class PenToolCubic extends BaseTool {
-  iconPath = "/images/pointeradd.svg";
+  iconPath = "tool-pen";
   identifier = "pen-tool-cubic";
 
   handleHover(event) {
@@ -28,23 +31,61 @@ export class PenToolCubic extends BaseTool {
       return;
     }
     this.setCursor();
-    const { insertHandles, targetPoint, danglingOffCurve, canDragOffCurve } =
-      this._getPathConnectTargetPoint(event);
+    // First: it decides whether snapping runs.
+    const {
+      insertHandles,
+      targetPoint,
+      danglingOffCurve,
+      canDragOffCurve,
+      inertPoint,
+      resumePoint,
+    } = this._getPathConnectTargetPoint(event);
+    // Same session as the click, so preview matches result; re-read since the pen adds geometry.
+    const snapSession = this._snapSession();
+    snapSession.refresh();
+    // Alt over a segment inserts handles at its thirds; nothing to snap or guide.
+    snapSession.suppressed = !!insertHandles;
+    this.sceneModel.penSnappedPoint = snapSession.resolve(
+      this.sceneController.selectedGlyphPoint(event)
+    );
+    // Hover redraws fire only when the connect target changes, so compare snap state separately.
+    const snapState = JSON.stringify([
+      this.sceneModel.snapHeldCandidates?.map((c) => [
+        c.kind,
+        c.x,
+        c.y,
+        c.dx,
+        c.dy,
+        // Curve projections are told apart by their four points.
+        c.points,
+      ]),
+      this.sceneModel.snapIndicator,
+    ]);
+    if (snapState !== this._lastSnapState) {
+      this._lastSnapState = snapState;
+      this.canvasController.requestUpdate();
+    }
     const prevInsertHandles = this.sceneModel.pathInsertHandles;
     const prevTargetPoint = this.sceneModel.pathConnectTargetPoint;
     const prevDanglingOffCurve = this.sceneModel.pathDanglingOffCurve;
     const prevCanDragOffCurve = this.sceneModel.pathCanDragOffCurve;
+    const prevInertPoint = this.sceneModel.pathInertPoint;
+    const prevResumePoint = this.sceneModel.pathResumePoint;
 
     if (
       !handlesEqual(insertHandles, prevInsertHandles) ||
       !pointsEqual(targetPoint, prevTargetPoint) ||
       !pointsEqual(danglingOffCurve, prevDanglingOffCurve) ||
-      !pointsEqual(canDragOffCurve, prevCanDragOffCurve)
+      !pointsEqual(canDragOffCurve, prevCanDragOffCurve) ||
+      !pointsEqual(inertPoint, prevInertPoint) ||
+      !pointsEqual(resumePoint, prevResumePoint)
     ) {
       this.sceneModel.pathInsertHandles = insertHandles;
       this.sceneModel.pathConnectTargetPoint = targetPoint;
       this.sceneModel.pathDanglingOffCurve = danglingOffCurve;
       this.sceneModel.pathCanDragOffCurve = canDragOffCurve;
+      this.sceneModel.pathInertPoint = inertPoint;
+      this.sceneModel.pathResumePoint = resumePoint;
       this.canvasController.requestUpdate();
     }
   }
@@ -59,11 +100,37 @@ export class PenToolCubic extends BaseTool {
     this.canvasController.requestUpdate();
   }
 
+  // Deselecting the endpoint ends the contour; no glyph data changes. The pen never opens a context menu.
+  handleContextMenu(event) {
+    this.sceneController.selection = new Set();
+    this._resetHover();
+    this.canvasController.requestUpdate();
+    return true;
+  }
+
+  // One session per hover, rebuilt when the glyph changes. Nothing excluded: the placed point is not in the path yet.
+  _snapSession() {
+    const glyphName = this.sceneModel.selectedGlyph?.glyphName;
+    if (!this._snapping || this._snappingGlyph !== glyphName) {
+      this._snapping = new SnappingSession(this.sceneController, {
+        excludePointIndices: [],
+      });
+      this._snappingGlyph = glyphName;
+    }
+    return this._snapping;
+  }
+
   _resetHover() {
+    this._snapping?.end();
+    this._snapping = null;
+    this._lastSnapState = undefined;
+    delete this.sceneModel.penSnappedPoint;
     delete this.sceneModel.pathInsertHandles;
     delete this.sceneModel.pathConnectTargetPoint;
     delete this.sceneModel.pathDanglingOffCurve;
     delete this.sceneModel.pathCanDragOffCurve;
+    delete this.sceneModel.pathInertPoint;
+    delete this.sceneModel.pathResumePoint;
   }
 
   setCursor() {
@@ -98,9 +165,13 @@ export class PenToolCubic extends BaseTool {
       // artifact caused by bezier-js: Bezier.project() returns t values
       // with a max precision of 0.001.
       const size = Math.max(1, this.sceneController.mouseClickMargin);
-      const hit = this.sceneModel.pathHitAtPoint(point, size);
+      let hit = this.sceneModel.pathHitAtPoint(point, size);
+      if (this.sceneModel.isGeneratedPathContour(hit.contourIndex)) {
+        // Never inserts into generated contours.
+        hit = {};
+      }
       if (event.altKey && hit.segment?.points?.length === 2) {
-        return this.getInsertHandlesFromPathHit(hit);
+        return this.getInsertHandlesFromPathHit(hit, event);
       } else {
         const targetPoint = { ...hit };
         if ("x" in targetPoint) {
@@ -114,7 +185,14 @@ export class PenToolCubic extends BaseTool {
     }
 
     if (hoveredPointIndex === undefined || appendInfo.createContour) {
-      return {};
+      if (hoveredPointIndex === undefined) {
+        return {};
+      }
+      // Idle: clicking an open contour's end resumes drawing from it; elsewhere a click adds a point.
+      const point = path.getPoint(hoveredPointIndex);
+      return this._canResumeFrom(path, hoveredPointIndex)
+        ? { resumePoint: point }
+        : { inertPoint: point };
     }
 
     const [contourIndex, contourPointIndex] =
@@ -136,14 +214,27 @@ export class PenToolCubic extends BaseTool {
 
     if (
       contourInfo.isClosed ||
-      (contourPointIndex != 0 && hoveredPointIndex != contourInfo.endPoint)
+      (contourPointIndex != 0 && hoveredPointIndex != contourInfo.endPoint) ||
+      this.sceneModel.isGeneratedPathContour(contourIndex)
     ) {
-      return {};
+      return { inertPoint: path.getPoint(hoveredPointIndex) };
     }
     return { targetPoint: path.getPoint(hoveredPointIndex) };
   }
 
-  getInsertHandlesFromPathHit(hit) {
+  // Picks up the endpoint only when idle (while drawing a click must place a point), and never on generated geometry.
+  _canResumeFrom(path, pointIndex) {
+    if (this.sceneController.selection.size) {
+      return false;
+    }
+    if (!isResumablePointIndex(path, pointIndex)) {
+      return false;
+    }
+    const [contourIndex] = path.getContourAndPointIndex(pointIndex);
+    return !this.sceneModel.isGeneratedPathContour(contourIndex);
+  }
+
+  getInsertHandlesFromPathHit(hit, event) {
     const pt1 = hit.segment.points[0];
     const pt2 = hit.segment.points[1];
     const handle1 = vector.roundVector(vector.interpolateVectors(pt1, pt2, 1 / 3));
@@ -161,10 +252,32 @@ export class PenToolCubic extends BaseTool {
       await this._handleInsertPoint();
     } else if (this.sceneModel.pathInsertHandles) {
       await this.handleInsertHandles();
+    } else if (this._handleResumeFromPoint(initialEvent)) {
+      eventStream.done();
     } else {
       this._resetHover();
       await this._handleAddPoints(eventStream, initialEvent);
     }
+  }
+
+  // Selects an open contour's end so the next click extends it. Returns whether it took the click.
+  _handleResumeFromPoint(event) {
+    const glyphController = this.sceneModel.getSelectedPositionedGlyph()?.glyph;
+    if (!glyphController?.canEdit) {
+      return false;
+    }
+    const path = glyphController.instance.path;
+    if (!getAppendInfo(path, this.sceneController.selection).createContour) {
+      return false;
+    }
+    const hoveredPointIndex = getHoveredPointIndex(this.sceneController, event);
+    if (!this._canResumeFrom(path, hoveredPointIndex)) {
+      return false;
+    }
+    this.sceneController.selection = new Set([`point/${hoveredPointIndex}`]);
+    this._resetHover();
+    this.canvasController.requestUpdate();
+    return true;
   }
 
   async _handleInsertPoint() {
@@ -194,7 +307,8 @@ export class PenToolCubic extends BaseTool {
           path,
           segmentPointIndices.map((i) => path.getPoint(i)),
           segmentPointIndices[1],
-          this.curveType
+          this.curveType,
+          this.sceneModel.pathInsertHandles.shiftKey
         );
       }
       delete this.sceneModel.pathInsertHandles;
@@ -215,7 +329,8 @@ export class PenToolCubic extends BaseTool {
             this.sceneController,
             initialEvent,
             layerGlyph.path,
-            this.curveType
+            this.curveType,
+            this._snapSession()
           ),
         };
       });
@@ -229,6 +344,10 @@ export class PenToolCubic extends BaseTool {
 
       const initialChanges = recordLayerChanges(layerInfo, (behavior, layerGlyph) => {
         behavior.initialChanges(layerGlyph.path, initialEvent);
+        if (behavior.context.generatedIndexShift) {
+          const { startIndex, delta } = behavior.context.generatedIndexShift;
+          recordRibbonContourIndexShift(layerGlyph, startIndex, delta);
+        }
       });
       this.sceneController.selection = primaryBehavior.selection;
       await sendIncrementalChange(initialChanges.change);
@@ -266,11 +385,26 @@ export class PenToolCubic extends BaseTool {
 }
 
 export class PenToolQuad extends PenToolCubic {
-  iconPath = "/images/pointeraddquad.svg";
+  iconPath = "tool-pointer-add-quad";
   identifier = "pen-tool-quad";
 
   get curveType() {
     return "quad";
+  }
+
+  // The quadratic pen differs only in Alt hover: one handle at the midpoint; Alt-Shift inserts the cubic pair.
+  getInsertHandlesFromPathHit(hit, event) {
+    const pt1 = hit.segment.points[0];
+    const pt2 = hit.segment.points[1];
+    if (event.shiftKey) {
+      const handle1 = vector.roundVector(vector.interpolateVectors(pt1, pt2, 1 / 3));
+      const handle2 = vector.roundVector(vector.interpolateVectors(pt1, pt2, 2 / 3));
+      return {
+        insertHandles: { points: [handle1, handle2], hit: hit, shiftKey: true },
+      };
+    }
+    const handle = vector.roundVector(vector.interpolateVectors(pt1, pt2, 0.5));
+    return { insertHandles: { points: [handle], hit: hit, shiftKey: false } };
   }
 }
 
@@ -279,7 +413,13 @@ const AppendModes = {
   PREPEND: "prepend",
 };
 
-function getPenToolBehavior(sceneController, initialEvent, path, curveType) {
+function getPenToolBehavior(
+  sceneController,
+  initialEvent,
+  path,
+  curveType,
+  snapSession
+) {
   const appendInfo = getAppendInfo(path, sceneController.selection);
 
   let behaviorFuncs;
@@ -358,7 +498,11 @@ function getPenToolBehavior(sceneController, initialEvent, path, curveType) {
     }
   }
 
-  const getPointFromEvent = (event) => sceneController.selectedGlyphPoint(event);
+  // The single event-to-position path for click and preview. One point, so resolve, not resolveSet.
+  const getPointFromEvent = (event) =>
+    snapSession
+      ? snapSession.resolve(sceneController.selectedGlyphPoint(event))
+      : sceneController.selectedGlyphPoint(event);
 
   return new PenToolBehavior(getPointFromEvent, appendInfo, behaviorFuncs, curveType);
 }
@@ -404,6 +548,7 @@ class PenToolBehavior {
 }
 
 function insertContourAndSetupAnchorPoint(context, path, point, shiftKey) {
+  // New contours go at the path end after generated contours. Merges change the count and record a generated-index shift.
   path.insertContour(context.contourIndex, emptyContour());
   context.anchorIndex = context.contourPointIndex;
 }
@@ -428,7 +573,7 @@ function insertAnchorPoint(context, path, point, shiftKey) {
       context.contourIndex,
       context.contourPointIndex
     );
-    point = shiftConstrain(referencePoint, point);
+    point = shiftConstrainPoint(referencePoint, point);
   }
 
   point = vector.roundVector(point);
@@ -558,6 +703,11 @@ function connectToContour(context, path, point, shiftKey) {
   if (targetContourBefore) {
     deleteIndices.reverse();
   }
+  // A merge removes a contour: generated contours above targetContourIndex shift by -1 (recorded by _handleAddPoints).
+  context.generatedIndexShift = {
+    startIndex: context.targetContourIndex,
+    delta: -1,
+  };
   for (const index of deleteIndices) {
     path.deleteContour(index);
   }
@@ -641,6 +791,18 @@ function getPointSelectionAbs(pointIndex) {
   return new Set([`point/${pointIndex}`]);
 }
 
+function isResumablePointIndex(path, pointIndex) {
+  if (pointIndex === undefined || pointIndex >= path.numPoints) {
+    return false;
+  }
+  const [contourIndex, contourPointIndex] = path.getContourAndPointIndex(pointIndex);
+  if (path.contourInfo[contourIndex].isClosed) {
+    return false;
+  }
+  const numPointsContour = path.getNumPointsOfContour(contourIndex);
+  return contourPointIndex === 0 || contourPointIndex === numPointsContour - 1;
+}
+
 function getAppendInfo(path, selection) {
   if (selection.size === 1) {
     const { point: pointSelection } = parseSelection(selection);
@@ -685,7 +847,7 @@ function emptyContour() {
 
 function getHandle(handleOut, anchorPoint, shiftKey) {
   if (shiftKey) {
-    handleOut = shiftConstrain(anchorPoint, handleOut);
+    handleOut = shiftConstrainPoint(anchorPoint, handleOut);
   }
   return vector.roundVector(handleOut);
 }
@@ -697,7 +859,8 @@ function oppositeHandle(anchorPoint, handlePoint) {
   );
 }
 
-function shiftConstrain(anchorPoint, handlePoint) {
+// Snaps to a whole angle from the point it extends; also used by the Ribbon Pen.
+export function shiftConstrainPoint(anchorPoint, handlePoint) {
   const delta = constrainHorVerDiag(vector.subVectors(handlePoint, anchorPoint));
   return vector.addVectors(anchorPoint, delta);
 }

@@ -2,9 +2,11 @@ from __future__ import annotations
 
 import argparse
 from types import SimpleNamespace
-from typing import Any, Awaitable, Callable, Protocol, runtime_checkable
+from typing import TYPE_CHECKING, Any, Awaitable, Callable, Protocol, runtime_checkable
 
-from aiohttp import web
+if TYPE_CHECKING:
+    # Annotations only: importing aiohttp costs ~0.2 s.
+    from aiohttp import web
 
 from .classes import (
     Axes,

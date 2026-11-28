@@ -1,0 +1,808 @@
+/* Three columns: results, scene and class panel, parameters. Explicit height: a percentage child of an auto-height div resolves to 0. */
+:root {
+  --sidebar-content-width-kerning-left: 420px;
+  --sidebar-content-width-kerning-right: 320px;
+  --resize-cursor: col-resize;
+  /* Set by initMiddleRowSplitter (kerning.js). */
+  --kerning-middle-bottom-height: 140px;
+}
+
+:root.sidebar-resizing {
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: var(--resize-cursor);
+}
+
+/* On the root so the cursor does not flicker. */
+:root.kerning-row-resizing {
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: row-resize;
+}
+
+.main-container {
+  width: 100vw;
+  height: calc(100vh - var(--top-bar-height));
+  display: grid;
+  grid-template-columns:
+    var(--sidebar-content-width-kerning-left)
+    1fr
+    var(--sidebar-content-width-kerning-right);
+}
+
+.kerning-column {
+  position: relative;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+}
+
+.kerning-column.animating {
+  transition: 120ms;
+}
+
+/* Must match Sidebar's class names. */
+.sidebar-resize-gutter {
+  height: 100%;
+  width: 4px;
+  cursor: var(--resize-cursor);
+  position: absolute;
+  z-index: 2;
+}
+
+.kerning-left .sidebar-resize-gutter {
+  right: -2px;
+}
+
+.kerning-right .sidebar-resize-gutter {
+  left: -2px;
+}
+
+#kerning-pairtable-section {
+  height: 100%;
+  overflow-y: auto;
+  box-sizing: border-box;
+  padding: 8px;
+  background-color: var(--kerning-panel-background-color);
+  display: flex;
+  flex-direction: column;
+}
+
+:root {
+  --kerning-panel-background-color-light: var(--fontra-theme-marker)
+    var(--surface-base-basic-1);
+  --kerning-panel-background-color-dark: #1e1e1e;
+  --kerning-panel-background-color: var(
+    --kerning-panel-background-color-light,
+    var(--kerning-panel-background-color-dark)
+  );
+}
+
+/* Set by drag; the top row keeps at least 200px. */
+.kerning-middle {
+  display: grid;
+  grid-template-rows: minmax(200px, 1fr) var(--kerning-middle-bottom-height);
+  gap: 8px;
+  padding: 8px 0;
+  box-sizing: border-box;
+  background-color: var(--surface-base-basic-1);
+}
+
+#kerning-middle-top {
+  position: relative;
+  min-height: 0;
+}
+
+#kerning-toolbar {
+  position: absolute;
+  top: 8px;
+  left: 50%;
+  z-index: 2;
+  transform: translateX(-50%);
+}
+
+#kerning-toolbar[hidden] {
+  display: none;
+}
+
+.kerning-preview-toolbar {
+  align-items: center;
+  --segmented-control-height: 20px;
+  --segmented-control-radius: 5px;
+  --segmented-control-tray-padding: 2px;
+  --multi-select-dropdown-height: 20px;
+}
+
+#kerning-font-preview-glyphset-select {
+  width: 110px;
+}
+
+#kerning-middle-resize-gutter {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: calc(var(--kerning-middle-bottom-height) + 10px);
+  height: 4px;
+  cursor: row-resize;
+  z-index: 3;
+}
+
+#kerning-middle-bottom {
+  position: relative;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+#autokern-class-panel-slot {
+  height: 100%;
+  box-sizing: border-box;
+}
+
+#autokern-class-panel {
+  height: 100%;
+  box-sizing: border-box;
+  display: flex;
+}
+
+#autokern-class-create {
+  flex: 0 0 400px;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 16px;
+  border-right: var(--hairline) solid var(--line-base-basic-1);
+  overflow-y: auto;
+}
+
+#autokern-class-new-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+#autokern-class-new-label {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+#kerning-suggestion-preview-toggle {
+  width: 1.4em;
+  height: 1.4em;
+  margin: 0.4em;
+  padding: 0.3em;
+  border-radius: 0.3em;
+  background-color: var(--editor-background-color-translucent, rgba(0, 0, 0, 0.1));
+  opacity: 0.7;
+}
+
+#kerning-suggestion-preview-toggle:hover {
+  opacity: 1;
+}
+
+#autokern-class-swatch-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-content: flex-start;
+  gap: 0.15em;
+  flex: 1;
+  min-width: 0;
+  overflow-y: auto;
+  padding: 16px;
+}
+
+.autokern-show-class-dialog {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5em;
+  min-width: 20em;
+}
+
+.autokern-show-class-dialog input[type="text"] {
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.autokern-show-class-dialog-preview {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.15em;
+  min-height: 3em;
+}
+
+#kerning-view-container {
+  position: relative;
+  height: 100%;
+}
+
+#kerning-panel-container {
+  position: relative;
+  height: 100%;
+  overflow-y: auto;
+  box-sizing: border-box;
+  padding: 8px;
+  background-color: var(--surface-base-basic-1);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+#kerning-autokern-card {
+  gap: 10px;
+}
+
+#kerning-status-source-select {
+  width: 110px;
+}
+
+#kerning-phrase-section {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+#kerning-phrase-controls-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+}
+
+#kerning-preset-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+#kerning-preset-select {
+  width: 94px;
+}
+
+#kerning-preset-add-button {
+  width: 24px;
+  height: 24px;
+}
+
+#kerning-phrase-input {
+  width: 100%;
+  --ui-text-input-height: 120px;
+}
+
+#kerning-parameters-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+#kerning-status-counts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  font: var(--ui-text-label-xs);
+  letter-spacing: var(--ui-tracking);
+  color: var(--text-base-basic-4);
+}
+
+#kerning-run-row {
+  --bt-sgb-height: 20px;
+}
+
+#kerning-run-row icon-button {
+  flex: 0 0 auto;
+}
+
+#kerning-autokern-card > ui-accordion {
+  margin: 0 -8px;
+}
+
+#kerning-pairtable-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+#kerning-pairtable-section > .card {
+  flex: 0 1 auto;
+  padding-top: 12px;
+}
+
+#kerning-pairtable-glyph {
+  width: 100%;
+  box-sizing: border-box;
+}
+
+#kerning-pairtable-actions,
+#kerning-pairtable-class-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px;
+}
+
+#kerning-filters-accordion {
+  margin: 0 -8px;
+  border-bottom: var(--hairline) solid var(--grey-deprecated-7);
+}
+
+.kerning-pairtable-summary-row {
+  font-weight: bold;
+}
+
+.kerning-pairtable-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.9em;
+}
+
+.kerning-pairtable-table th,
+.kerning-pairtable-table td {
+  text-align: left;
+  padding: 0.15em 0.4em;
+  border-bottom: 1px solid var(--horizontal-rule-color, #ccc);
+}
+
+.kerning-pairtable-table tbody tr {
+  cursor: pointer;
+}
+
+/* updateSortHeaders writes the label and arrow. */
+.kerning-pairtable-sortable {
+  cursor: pointer;
+  user-select: none;
+}
+
+.kerning-pairtable-sortable.kerning-pairtable-sort-active {
+  font-weight: bold;
+}
+
+/* From explicitPairExists, not the cache's override flag. */
+.kerning-pairtable-exception-indicator {
+  display: inline-flex;
+}
+
+.kerning-pairtable-current-input {
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.kerning-pairtable-apply-indicator {
+  display: inline-flex;
+}
+
+.kerning-pairtable-hide-indicator {
+  display: inline-flex;
+}
+
+.kerning-pairtable-preview-toggle {
+  display: inline-flex;
+  vertical-align: middle;
+}
+
+.kerning-pairtable-row-hidden .kerning-pairtable-glyph-name,
+.kerning-pairtable-row-hidden .kerning-pairtable-class-name {
+  text-decoration: line-through;
+  opacity: 0.55;
+}
+
+tr[data-kind="class-rule"] > td:first-child,
+tr[data-kind="member-pair"] > td:first-child {
+  /* The editor's --metrics-handle-color is not available here. */
+  box-shadow: inset 2px 0 #888;
+}
+
+tr[data-kind="pair-exception"] > td:first-child {
+  box-shadow: inset 2px 0 var(--fontra-red-color, #c00);
+}
+
+.kerning-pairtable-filter-help {
+  cursor: help;
+  opacity: 0.7;
+}
+
+.kerning-pairtable-value-unreliable {
+  cursor: help;
+  color: var(--fontra-red-color, #c00);
+}
+
+/* Independent layers; styles must not merge. */
+.kerning-pairtable-row-highlighted {
+  background-color: color-mix(in srgb, var(--foreground-color) 12%, transparent);
+}
+
+#kerning-font-grid-container {
+  position: absolute;
+  inset: 0;
+  overflow: auto;
+  padding: 48px 0 0;
+  box-sizing: border-box;
+}
+
+#kerning-font-grid-container.kerning-font-grid-hidden {
+  display: none;
+}
+
+#kerning-font-grid-container glyph-cell-view {
+  position: relative;
+  display: grid;
+  gap: 0;
+  min-height: 100%;
+}
+
+/* Drawn by applyClassColorEdges. */
+
+/* Copied from editor.css, which this view does not link. */
+:root {
+  --metrics-handle-color: rgb(153 153 153);
+  --positive-metrics-handle-color: rgb(23 89 241);
+  --negative-metrics-handle-color: rgb(241 23 89);
+}
+
+sidebearing-handle {
+  font-size: 0.8em;
+  user-select: none;
+  pointer-events: none;
+  white-space: nowrap;
+}
+
+sidebearing-handle > .advance,
+sidebearing-handle > .left-sidebearing,
+sidebearing-handle > .right-sidebearing {
+  --sb-bg-color: var(--metrics-handle-color);
+  position: absolute;
+  box-sizing: border-box;
+  padding: 0.1em 0.6em 0.1em 0.6em;
+  border-radius: 0.66em;
+  transform: translate(-50%, 100%);
+  background-color: rgb(from var(--sb-bg-color) r g b / 63%);
+  color: white;
+  pointer-events: auto;
+}
+
+sidebearing-handle > .positive {
+  --sb-bg-color: var(--positive-metrics-handle-color);
+}
+
+sidebearing-handle > .negative {
+  --sb-bg-color: var(--negative-metrics-handle-color);
+}
+
+sidebearing-handle > .selected {
+  background-color: var(--sb-bg-color);
+}
+
+sidebearing-handle > .hovered {
+  box-shadow: 0 0 0.7em var(--sb-bg-color);
+}
+
+sidebearing-handle > .advance {
+  left: 50%;
+  pointer-events: none;
+}
+
+sidebearing-handle > .left-sidebearing {
+  transform: translate(0%, 100%);
+  left: 0%;
+  cursor: w-resize;
+  border-radius: 0.1em 0.66em 0.66em 0.1em;
+}
+
+sidebearing-handle > .right-sidebearing {
+  transform: translate(-100%, 100%);
+  left: 100%;
+  cursor: e-resize;
+  border-radius: 0.66em 0.1em 0.1em 0.66em;
+}
+
+kerning-handle {
+  --kern-bg-color: var(--metrics-handle-color);
+  display: grid;
+  grid-template-columns: auto auto;
+  gap: 0em 0.5em;
+  justify-items: center;
+  position: absolute;
+  top: 0px;
+  left: 0px;
+  font-size: 0.8em;
+  padding: 0.2em 0.8em 0.2em 0.8em;
+  border-radius: 0.66em;
+  color: white;
+  background-color: rgb(from var(--kern-bg-color) r g b / 63%);
+  cursor: ew-resize;
+  user-select: none;
+  transform: translate(-50%, 50%);
+}
+
+kerning-handle > .value {
+  grid-column-start: span 2;
+}
+
+kerning-handle > .group {
+  font-weight: bold;
+}
+
+kerning-handle.selected {
+  background-color: var(--kern-bg-color);
+}
+
+kerning-handle.positive {
+  --kern-bg-color: var(--positive-metrics-handle-color);
+}
+
+kerning-handle.negative {
+  --kern-bg-color: var(--negative-metrics-handle-color);
+}
+
+.kerning-pairtable-input-error:empty {
+  display: none;
+}
+
+.kerning-pairtable-input-error {
+  color: var(--negative-metrics-handle-color, #c00);
+  font-size: 0.9em;
+}
+
+.kerning-pairtable-load-controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75em;
+  padding: 0.75em;
+}
+
+#kerning-preview-pairs-filter {
+  position: absolute;
+  bottom: 0.5em;
+  left: 0.5em;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 2px 2px 8px;
+  border-radius: 999px;
+  background-color: var(--surface-base-basic-2);
+  font: var(--ui-text-label-xs);
+  letter-spacing: var(--ui-tracking);
+  color: var(--text-base-basic-3);
+}
+
+#kerning-preview-pairs-filter[hidden] {
+  display: none;
+}
+
+.kerning-pairtable-reset-indicator {
+  display: inline-flex;
+  vertical-align: middle;
+}
+
+.kerning-pairtable-table {
+  user-select: none;
+}
+
+.kerning-pairtable-table [data-selectable-name] {
+  user-select: text;
+}
+
+.kerning-pairtable-action-spacer {
+  display: inline-block;
+  width: 16px;
+  height: 16px;
+  vertical-align: middle;
+}
+
+.kerning-pairtable-table tbody td.kerning-pairtable-apply-col {
+  white-space: nowrap;
+}
+
+.kerning-pairtable-hide-delta .kerning-pairtable-delta {
+  display: none;
+}
+
+.kerning-pairtable-hide-apply .kerning-pairtable-apply-indicator {
+  visibility: hidden;
+}
+
+.kerning-pairtable-table {
+  table-layout: fixed;
+}
+
+data-table[look] .kerning-pairtable-table td.kerning-pairtable-apply-col {
+  text-align: right;
+}
+
+.kerning-pairtable-table th,
+.kerning-pairtable-table td {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Pinned right, out of flow; prefixed with data-table[look] to outrank its padding. */
+data-table[look] .kerning-pairtable-table td.kerning-pairtable-current-col,
+data-table[look] .kerning-pairtable-table td.kerning-pairtable-proposed-col {
+  position: relative;
+  padding-right: 30px;
+}
+
+/* Three 16px slots fill the column exactly. */
+data-table[look] .kerning-pairtable-table th:nth-child(5),
+data-table[look] .kerning-pairtable-table td.kerning-pairtable-apply-col {
+  padding: 0 11px 0 2px;
+  text-overflow: clip;
+}
+
+data-table[look] .kerning-pairtable-table td.kerning-pairtable-apply-col > * + * {
+  margin-left: 1px;
+}
+
+.kerning-pairtable-table .kerning-pairtable-reset-indicator,
+.kerning-pairtable-table .kerning-pairtable-preview-toggle {
+  position: absolute;
+  right: 8px;
+  top: 50%;
+  margin: -8px 0 0;
+}
+
+data-table[look] .kerning-pairtable-table tbody icon-button {
+  opacity: 0;
+  pointer-events: none;
+}
+
+data-table[look] .kerning-pairtable-table tbody tr:hover icon-button,
+data-table[look] .kerning-pairtable-table tbody tr:focus-within icon-button,
+data-table[look] .kerning-pairtable-table tbody .kerning-pairtable-exception-saved,
+data-table[look] .kerning-pairtable-table tbody .kerning-pairtable-preview-excluded,
+data-table[look]
+  .kerning-pairtable-table
+  tbody
+  .kerning-pairtable-row-hidden
+  .kerning-pairtable-hide-action {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+data-table[look] .kerning-pairtable-table td.kerning-pairtable-apply-col,
+data-table[look] .kerning-pairtable-table th:last-child {
+  position: sticky;
+  right: 0;
+  z-index: 1;
+  background-color: var(--data-table-look-background-color);
+}
+
+data-table[look] .kerning-pairtable-table th:last-child {
+  z-index: 2;
+}
+
+data-table[look]
+  .kerning-pairtable-table
+  tr.data-table-row-selected
+  td.kerning-pairtable-apply-col {
+  background-color: var(--data-table-look-selection-color);
+}
+
+/* Slotted, so styled here. */
+#kerning-stale-summary {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font: var(--ui-text-label-xs);
+  letter-spacing: var(--ui-tracking);
+  color: var(--text-base-basic-4);
+}
+
+#kerning-stale-progress {
+  margin: 0;
+  font: var(--ui-text-label-xs);
+  letter-spacing: var(--ui-tracking);
+  color: var(--text-base-basic-4);
+}
+
+#kerning-stale-progress:empty {
+  display: none;
+}
+
+#kerning-stale-hint {
+  width: 24px;
+  height: 20px;
+}
+
+.kerning-visual-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.kerning-skip-group {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  height: 40px;
+  padding-bottom: 1px;
+  box-sizing: border-box;
+}
+
+#kerning-suggestion-preview-skip-all {
+  width: 100%;
+}
+
+#kerning-parameters-dialog-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35em;
+}
+
+#kerning-pairtable-switches {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+
+#kerning-pairtable-filters {
+  display: flex;
+  gap: 4px;
+}
+
+#kerning-pairtable-filters > * {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+#kerning-calibration-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font: var(--ui-text-label-xs);
+  letter-spacing: var(--ui-tracking);
+  color: var(--text-base-basic-3);
+}
+
+#kerning-calibration-body p {
+  margin: 0;
+}
+
+#kerning-calibration-body .static-table td:not(:last-child) {
+  width: 60px;
+}
+
+.kerning-calibration-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-bottom: 1px;
+}
+
+#kerning-analytics-list {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  font: var(--ui-text-label-xs);
+  letter-spacing: var(--ui-tracking);
+}
+
+.kerning-analytics-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.kerning-analytics-row dt,
+.kerning-analytics-row dd {
+  flex: 1 1 0;
+  min-width: 0;
+  margin: 0;
+}
+
+.kerning-analytics-row dt {
+  color: var(--text-base-basic-3);
+}
+
+.kerning-analytics-row dd {
+  color: var(--text-base-basic-2);
+  white-space: nowrap;
+}
+
+#edit-canvas {
+  outline: none;
+}

@@ -1,8 +1,11 @@
+import { setDesktopPreference } from "@fontra/core/desktop-settings.js";
 import { DefaultFormatter } from "@fontra/core/formatters.js";
 import * as html from "@fontra/core/html-utils.js";
 import { UnlitElement } from "@fontra/core/html-utils.js";
 import { firstItemOfSet, isEqualSet } from "@fontra/core/set-ops.js";
 import { message } from "@fontra/web-components/modal-dialog.js";
+import { huggedColumnWidth } from "./data-table-model.js";
+import { attachScrollbars } from "./scrollbars.js";
 import { themeColorCSS } from "./theme-support.js";
 
 const LIST_CHUNK_SIZE = 200; // the amount of items added to the list at a time
@@ -13,11 +16,64 @@ const colors = {
   "row-foreground-color": ["black", "white"],
   "row-background-color": ["white", "#333"],
   "row-selected-background-color": ["#ddd", "#555"],
+  "table-look-background-color": ["var(--surface-base-basic-0)", "#2c2c2c"],
+  "table-look-border-color": ["var(--line-base-basic-1)", "#3a3a3a"],
+  "table-look-rule-color": ["var(--line-base-basic-0)", "rgba(255, 255, 255, 0.1)"],
+  "table-look-head-rule-color": [
+    "var(--line-base-basic-1)",
+    "rgba(255, 255, 255, 0.1)",
+  ],
+  "table-look-disabled-selection-color": [
+    "var(--surface-color-lime-basic-1)",
+    "#2f3620",
+  ],
+  "table-look-disabled-selection-entry-color": [
+    "color-mix(in srgb, var(--text-color-lime-basic-2) 34%, transparent)",
+    "#5a6e1a",
+  ],
+  "table-look-divider-color": ["var(--line-base-basic-1)", "rgba(255, 255, 255, 0.1)"],
+  "table-look-drag-divider-color": [
+    "var(--line-base-basic-3)",
+    "rgba(255, 255, 255, 0.2)",
+  ],
+  "table-look-heading-color": ["var(--text-base-basic-4)", "#8e8e8e"],
+  "table-look-entry-color": ["var(--text-base-basic-3)", "#a8a8a8"],
+  "table-look-entry-hover-color": ["var(--text-base-basic-2)", "#e0e0e0"],
+  "table-look-selection-color": ["var(--surface-base-basic-1)", "#333333"],
+  "table-look-selection-rule-color": ["var(--line-base-basic-1)", "#444444"],
+  "table-look-selection-entry-color": ["var(--text-base-basic-3)", "#a8a8a8"],
+  "table-look-entry-disabled-color": ["var(--text-base-basic-4)", "#5a5a5a"],
+  "table-look-icon-color": ["var(--icon-base-basic-3)", "#6a6a6a"],
+  "table-look-icon-hover-color": ["var(--icon-base-basic-2)", "#e0e0e0"],
+  "table-look-icon-selection-color": ["var(--icon-base-basic-3)", "#6a6a6a"],
+  "table-look-icon-selection-hover-color": ["var(--icon-base-basic-2)", "#e0e0e0"],
+  "table-look-icon-disabled-color": ["var(--icon-base-basic-4)", "#5a5a5a"],
+  "table-look-selection-entry-hover-color": ["var(--text-base-basic-2)", "#e0e0e0"],
+};
+
+const focusedColors = {
+  "table-look-selection-color": ["var(--surface-color-lime-basic-1)", "#3a4220"],
+  "table-look-selection-rule-color": ["var(--line-color-lime-basic-1)", "#5a6e1a"],
+  "table-look-selection-entry-color": ["var(--text-color-lime-basic-3)", "#c4dc6a"],
+  "table-look-icon-selection-color": [
+    "color-mix(in srgb, var(--icon-color-lime-basic-3) 50%, transparent)",
+    "#a9c915",
+  ],
+  "table-look-icon-selection-hover-color": [
+    "var(--text-color-lime-basic-3)",
+    "#c4dc6a",
+  ],
+  "table-look-selection-entry-hover-color": [
+    "var(--text-color-lime-basic-1)",
+    "#e2f38f",
+  ],
 };
 
 export class UIList extends UnlitElement {
   static styles = `
     ${themeColorCSS(colors)}
+
+    ${themeColorCSS(focusedColors, ":host(:hover)")}
 
     :host {
       --column-header-divider-thickness: 1px;
@@ -150,6 +206,33 @@ export class UIList extends UnlitElement {
       text-align: right;
     }
 
+    /* Width from the hidden sample text. */
+    .text-cell-header.fit-text {
+      flex: none;
+      width: max-content;
+    }
+
+    .fit-text-sizer {
+      display: grid;
+    }
+
+    .fit-text-sizer > * {
+      grid-area: 1 / 1;
+    }
+
+    .fit-text-sample {
+      visibility: hidden;
+      height: 0;
+      overflow: hidden;
+    }
+
+    :host([look]) .fit-text-sample {
+      font: var(--ui-text-label-xs);
+      letter-spacing: var(--ui-tracking);
+      text-transform: none;
+      font-feature-settings: "case" 1;
+    }
+
     input {
       font-family: fontra-ui-regular, -apple-system, sans-serif;
       font-size: 100%;
@@ -175,6 +258,196 @@ export class UIList extends UnlitElement {
     input:read-only:focus {
       outline: none;
       background-color: unset;
+    }
+
+    /* "select" rules every row, "data" only selected ones. */
+    :host([look]) {
+      gap: 0;
+      border: 1px solid var(--table-look-border-color);
+      border-radius: 6px;
+      overflow: hidden;
+      background-color: var(--table-look-background-color);
+    }
+
+    :host([look]) .header-container {
+      border-bottom: 1px solid var(--table-look-head-rule-color);
+    }
+
+    :host([look]) .header {
+      box-sizing: border-box;
+      align-items: center;
+      height: var(--height-l);
+      padding: 0 8px;
+      font: var(--ui-text-table-heading);
+      letter-spacing: var(--ui-tracking-table-heading);
+      text-transform: uppercase;
+      color: var(--table-look-heading-color);
+    }
+
+    :host([look]) .header-cell-container.divider-shown::after {
+      content: "";
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      right: 0;
+      width: 1px;
+      background: var(--table-look-divider-color);
+      pointer-events: none;
+    }
+
+    :host([look]) .header-cell-container.divider-shown:has(> .header-resize-handle)::after {
+      background: var(--table-look-drag-divider-color);
+    }
+
+    /* px sizes: em widths would drift from the columns. */
+    :host([look]) {
+      --column-header-divider-thickness: 0px;
+      --column-header-divider-right-margin: 0px;
+    }
+
+    :host([look]) .header-cell.resizable {
+      border-right: none;
+    }
+
+    :host([look]) .list-cell,
+    :host([look]) .text-cell,
+    :host([look]) .text-cell-header {
+      box-sizing: border-box;
+      flex: none;
+      padding: 0;
+    }
+
+    :host([look]) .text-cell-header {
+      line-height: var(--height-l);
+    }
+
+    :host([look]) .text-cell,
+    :host([look]) .text-cell-header:not(:has(.clickable-icon-header)),
+    :host([look]) .list-cell:has(.status-cell) {
+      padding: 0 8px;
+    }
+
+    :host([look]) .header,
+    :host([look]) .row {
+      padding: 0 8px;
+    }
+
+    :host([look]) .list-cell {
+      align-items: center;
+    }
+
+    :host([look]) .text-cell-header .clickable-icon-header {
+      width: 15px !important;
+      height: 15px !important;
+      margin-left: 0.5px;
+    }
+
+    :host([look]) .rows-container {
+      border: none;
+      background-color: var(--table-look-background-color);
+    }
+
+    :host([look]) .row {
+      box-sizing: border-box;
+      align-items: center;
+      height: var(--height-l);
+      padding: 0 8px;
+      border-top: none;
+      border-bottom: 1px solid var(--table-look-rule-color);
+      background-color: var(--table-look-background-color);
+      color: var(--table-look-entry-color);
+      font: var(--ui-text-label-xs);
+      letter-spacing: var(--ui-tracking);
+      font-feature-settings: "case" 1;
+    }
+
+    :host([look]) .row:last-child:not(.selected) {
+      border-bottom-color: transparent;
+    }
+
+    :host([look="select"]) .row:not(.selected) {
+      border-bottom-color: transparent;
+    }
+
+    /* The rule above a selected row is the previous row's, turned lime. */
+    :host([look]) .row:not(.selected):has(+ .selected) {
+      border-bottom-color: var(--table-look-selection-rule-color);
+    }
+
+    :host([look]) .contents > .selected:first-child {
+      box-shadow: inset 0 1px var(--table-look-selection-rule-color);
+    }
+
+    :host([look]) .row:hover {
+      color: var(--table-look-entry-hover-color);
+    }
+
+    :host([look]) .contents > .selected {
+      background-color: var(--table-look-selection-color);
+      border-bottom-color: var(--table-look-selection-rule-color);
+      color: var(--table-look-selection-entry-color);
+    }
+
+    :host([look]) .contents > .selected:hover {
+      color: var(--table-look-selection-entry-hover-color);
+    }
+
+    :host([look]) .contents > .row.disabled.selected,
+    :host([look]) .contents > .row.disabled.selected:hover {
+      background-color: var(--table-look-disabled-selection-color);
+      border-bottom-color: transparent;
+      box-shadow: none;
+      color: var(--table-look-disabled-selection-entry-color);
+    }
+
+    :host([look]) .row.disabled,
+    :host([look]) .row.disabled:hover {
+      color: var(--table-look-entry-disabled-color);
+    }
+
+    :host([look]) .row inline-svg {
+      color: var(--table-look-icon-color);
+    }
+
+    :host([look]) .contents > .selected inline-svg {
+      color: var(--table-look-icon-selection-color);
+    }
+
+    :host([look]) .row inline-svg:hover {
+      color: var(--table-look-icon-hover-color);
+    }
+
+    :host([look]) .contents > .selected inline-svg:hover {
+      color: var(--table-look-icon-selection-hover-color);
+    }
+
+    :host([look]) .row.disabled inline-svg {
+      color: var(--table-look-icon-disabled-color);
+    }
+
+    :host([look]) .selected > input {
+      background-color: transparent;
+    }
+
+    :host([look]) .row inline-svg {
+      box-sizing: content-box;
+      width: 15px !important;
+      height: 15px !important;
+      padding: 0.5px;
+    }
+
+    :host([look]) .status-cell {
+      box-sizing: border-box;
+      height: 18px;
+      border: 1px solid var(--table-look-background-color);
+      border-radius: 4px;
+    }
+
+    :host([look]) input {
+      font: inherit;
+      letter-spacing: inherit;
+      color: inherit;
+      background-color: transparent;
     }
     `;
 
@@ -207,6 +480,8 @@ export class UIList extends UnlitElement {
       [this.rowsElement]
     );
 
+    this._scrollbars = attachScrollbars(this.rowsContainer);
+
     this.rowsContainer.addEventListener(
       "scroll",
       (event) => this._scrollHandler(event),
@@ -225,6 +500,8 @@ export class UIList extends UnlitElement {
     this.selectedItemIndices = new Set();
     this.allowEmptySelection = true;
     this.hiddenRowProperty = "hidden";
+    // Disabled items look disabled but still work.
+    this.disabledRowProperty = "disabled";
     this._settingsStorageKey = null;
 
     this.columnWidths = {};
@@ -234,6 +511,7 @@ export class UIList extends UnlitElement {
     if (this.minHeight) {
       this.rowsContainer.style.minHeight = this.minHeight;
     }
+    this._scrollbars.setReserve(this.hasAttribute("look") ? 16 : 0);
 
     const contents = [];
 
@@ -264,10 +542,11 @@ export class UIList extends UnlitElement {
     this.itemEqualFunc = (a, b) => getters.every((getter) => getter(a) === getter(b));
 
     for (const colDesc of columnDescriptions) {
-      if (colDesc.width) {
+      if (colDesc.width && colDesc.fitText == null) {
         this.setColumnWidth(colDesc.key, colDesc.width);
       }
     }
+    this.restoreSettings();
 
     this.setItems(this.items);
     this.restoreSettings();
@@ -307,7 +586,7 @@ export class UIList extends UnlitElement {
       }
     }
     const settings = { columnWidths };
-    localStorage.setItem(
+    setDesktopPreference(
       `fontra.list.${this.settingsStorageKey}`,
       JSON.stringify(settings)
     );
@@ -402,6 +681,9 @@ export class UIList extends UnlitElement {
       if (item[this.hiddenRowProperty]) {
         row.classList.add("hidden");
       }
+      if (item[this.disabledRowProperty]) {
+        row.classList.add("disabled");
+      }
       row.dataset.rowIndex = rowIndex;
       if (this.selectedItemIndices.has(rowIndex)) {
         row.classList.add("selected");
@@ -413,7 +695,9 @@ export class UIList extends UnlitElement {
           cell = html.div(
             {
               class: "list-cell",
-              style: colDesc.width ? `display: flex; width: ${colDesc.width};` : "",
+              style:
+                (colDesc.width ? `display: flex; width: ${colDesc.width};` : "") +
+                (colDesc.cellPadding ? ` padding: ${colDesc.cellPadding};` : ""),
             },
             [colDesc.cellFactory(item, colDesc)]
           );
@@ -438,7 +722,7 @@ export class UIList extends UnlitElement {
           } else {
             cell = html.div({ class: classString }, [formattedValue]);
           }
-          if (colDesc.width) {
+          if (colDesc.width || colDesc.fitText != null) {
             cell.style.width = `var(${columnWidthProperty(colDesc.key)})`;
           }
         }
@@ -452,11 +736,29 @@ export class UIList extends UnlitElement {
 
   _makeHeader() {
     const header = html.div({ class: "header" });
+    this._fitTextObserver?.disconnect();
+    this._fitTextObserver = null;
 
     for (const colDesc of this.columnDescriptions) {
       const cell = html.div({ class: "text-cell-header header-cell " + colDesc.key });
       if (colDesc.align) {
         cell.classList.add(colDesc.align);
+      }
+      if (colDesc.cellPadding) {
+        cell.style.padding = colDesc.cellPadding;
+      }
+      // fitText: as wide as its text or title; the head sizes to both.
+      if (colDesc.fitText != null) {
+        cell.classList.add("fit-text");
+        cell.append(
+          html.div({ class: "fit-text-sizer" }, [
+            html.span({}, [colDesc.title || colDesc.key]),
+            html.span({ class: "fit-text-sample" }, [String(colDesc.fitText)]),
+          ])
+        );
+        this._observeFitText(cell, colDesc.key);
+        header.appendChild(html.div({ class: "header-cell-container" }, [cell]));
+        continue;
       }
       if (colDesc.width) {
         cell.style.width = colDesc.minWidth
@@ -481,6 +783,10 @@ export class UIList extends UnlitElement {
 
       header.appendChild(cellContainer);
     }
+    this._showHeadDividers = html.trackHeadDividers(header, {
+      cells: () => [...header.children],
+      handleSelector: ".header-resize-handle",
+    });
     this.headerContainer = html.div({ class: "header-container" }, [header]);
     this.headerContainer.addEventListener(
       "scroll",
@@ -490,8 +796,30 @@ export class UIList extends UnlitElement {
     return this.headerContainer;
   }
 
+  _observeFitText(cell, key) {
+    if (!this._fitTextObserver) {
+      this._fitTextObserver = new ResizeObserver((entries) => {
+        for (const entry of entries) {
+          const borderBox = getComputedStyle(entry.target).boxSizing === "border-box";
+          const width = borderBox
+            ? entry.borderBoxSize[0].inlineSize
+            : entry.contentRect.width;
+          if (width > 0) {
+            this.setColumnWidth(entry.target.dataset.fitKey, Math.ceil(width));
+          }
+        }
+      });
+    }
+    cell.dataset.fitKey = key;
+    this._fitTextObserver.observe(cell);
+  }
+
   _setupResizeHandle(colDesc) {
     const resizeHandle = html.div({ class: "header-resize-handle" });
+    resizeHandle.addEventListener("dblclick", (event) => {
+      event.stopPropagation();
+      this._hugColumn(colDesc, resizeHandle.previousElementSibling);
+    });
 
     let initialEvent;
     let initialWidth;
@@ -502,6 +830,7 @@ export class UIList extends UnlitElement {
       document.addEventListener("mousemove", mouseMoveHandler);
       document.addEventListener("mouseup", mouseUpHandler);
       document.body.style.cursor = "col-resize";
+      resizeHandle.classList.add("dragging");
     });
 
     const setColumnWidthFromEvent = (event, store = false) => {
@@ -518,12 +847,34 @@ export class UIList extends UnlitElement {
 
     const mouseUpHandler = (event) => {
       document.body.style.cursor = null;
+      resizeHandle.classList.remove("dragging");
+      this._showHeadDividers?.();
       document.removeEventListener("mousemove", mouseMoveHandler);
       document.removeEventListener("mouseup", mouseUpHandler);
       setColumnWidthFromEvent(event, true);
     };
 
     return resizeHandle;
+  }
+
+  _hugColumn(colDesc, headerCell) {
+    const index = this.columnDescriptions.indexOf(colDesc);
+    const style = getComputedStyle(this);
+    const divider =
+      parseFloat(style.getPropertyValue("--column-header-divider-thickness")) +
+      parseFloat(style.getPropertyValue("--column-header-divider-right-margin"));
+    const widths = [html.naturalCellWidth(headerCell) + (divider || 0)];
+    for (const row of this.rowsElement?.children || []) {
+      const cell = row.children[index];
+      if (cell) {
+        widths.push(html.naturalCellWidth(cell));
+      }
+    }
+    this.setColumnWidth(
+      colDesc.key,
+      huggedColumnWidth(widths, colDesc.minWidth ?? 24, Infinity),
+      true
+    );
   }
 
   _makeCellEditor(cell, colDesc, item) {

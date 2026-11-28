@@ -12,6 +12,7 @@ import {
   assert,
   compare,
   enumerate,
+  findNestedActiveElement,
   sleepAsync,
 } from "@fontra/core/utils.ts";
 import { GlyphCell } from "@fontra/web-components/glyph-cell.js";
@@ -30,6 +31,8 @@ export class GlyphCellView extends HTMLElement {
     this.glyphSelectionKey = options?.glyphSelectionKey || "glyphSelection";
     this.closedGlyphSectionsKey =
       options?.closedGlyphSectionsKey || "closedGlyphSections";
+    // Sections that ask for it keep their drawing on edit and report stale; sections of the open glyph's own parts redraw.
+    this._staleCells = new Set();
 
     this._magnification = 1;
     this.classList.add("focus-preferred");
@@ -93,6 +96,18 @@ export class GlyphCellView extends HTMLElement {
 
     this._setupHiddenTextEntry();
 
+    // Clears the selection only when press and click both miss the cells.
+    const isAway = (event) =>
+      !event.target.closest("glyph-cell, .ui-accordion-item-header");
+    this.addEventListener("pointerdown", (event) => {
+      this._pressedAway = isAway(event);
+    });
+    this.addEventListener("click", (event) => {
+      if (this._pressedAway && isAway(event) && this.glyphSelection.size) {
+        this.glyphSelection = new Set();
+      }
+    });
+
     this.appendChild(this.getContentElement());
 
     this.addEventListener("keydown", (event) => this.handleKeyDown(event));
@@ -121,7 +136,12 @@ export class GlyphCellView extends HTMLElement {
       class: "hidden-text-entry",
       oninput: (event) => {
         clearTimeout(timerId);
-        timerId = setTimeout(() => (this.hiddenTextEntry.value = ""), 500);
+        timerId = setTimeout(() => {
+          this.hiddenTextEntry.value = "";
+          if (this.contains(findNestedActiveElement())) {
+            this.focus();
+          }
+        }, 500);
 
         const targetString = this.hiddenTextEntry.value;
         if (!targetString) {
@@ -157,6 +177,18 @@ export class GlyphCellView extends HTMLElement {
   connectedCallback() {
     this._handleWindowMouseUp = (event) => this.handleWindowMouseUp(event);
     window.addEventListener("mouseup", this._handleWindowMouseUp);
+    // A menu, dialog or field that used the Esc marks or stops it.
+    this._handleWindowKeyDown = (event) => {
+      if (
+        event.key === "Escape" &&
+        !event.defaultPrevented &&
+        this.glyphSelection.size
+      ) {
+        this._resetSelectionHelpers();
+        this.glyphSelection = new Set();
+      }
+    };
+    window.addEventListener("keydown", this._handleWindowKeyDown);
     this.parentElement.addEventListener("mousemove", (event) =>
       this.handleCellViewMouseMove(event)
     );
@@ -164,6 +196,7 @@ export class GlyphCellView extends HTMLElement {
 
   disconnectedCallback() {
     window.removeEventListener("mouseup", this._handleWindowMouseUp);
+    window.removeEventListener("keydown", this._handleWindowKeyDown);
   }
 
   _resetSelectionHelpers() {
@@ -174,6 +207,7 @@ export class GlyphCellView extends HTMLElement {
 
   getContentElement() {
     this.accordion = new Accordion();
+    this.accordion.setAttribute("switch", "");
 
     this.accordion.appendStyle(`
     :host {
@@ -181,22 +215,6 @@ export class GlyphCellView extends HTMLElement {
       height: inherit;
       user-select: none;
       -webkit-user-select: none; /* Safari */
-    }
-
-    .placeholder-label {
-      font-size: 0.9em;
-      opacity: 40%;
-    }
-
-    .font-overview-accordion-item {
-      height: 100%;
-      width: 100%;
-      overflow-y: auto;
-    }
-
-    .glyph-count {
-      font-weight: normal;
-      opacity: 50%;
     }
     `);
 
@@ -208,6 +226,8 @@ export class GlyphCellView extends HTMLElement {
   }
 
   setGlyphSections(glyphSections, resetGlyphSelection = false) {
+    this._staleCells.clear();
+    this.onStaleChanged?.();
     this._resetSelectionHelpers();
     if (resetGlyphSelection) {
       this.glyphSelection = new Set();
@@ -293,13 +313,42 @@ export class GlyphCellView extends HTMLElement {
       item.glyphsToAdd = [...glyphs];
       this._addCellsIfNeeded(item);
       // At least in Chrome, we need to reset the scroll position, but it doesn't
-      // work if we do it right away, only after the next event iteration.
-      setTimeout(() => {
-        element.scrollTop = 0;
-      }, 0);
+      // work if we do it right away, only after the next event iteration. When
+      // idle: setting it forces a layout, and while cells are still being added
+      // that is a layout of the whole view.
+      requestIdleCallback(
+        () => {
+          element.scrollTop = 0;
+        },
+        { timeout: 200 }
+      );
     }
 
     return itemHasGlyphs;
+  }
+
+  get hasStaleCells() {
+    return this._staleCells.size > 0;
+  }
+
+  refreshStaleCells() {
+    const stale = [...this._staleCells];
+    this._staleCells.clear();
+    for (const cell of stale) {
+      cell.refreshNow();
+    }
+    this.onStaleChanged?.();
+  }
+
+  // Turning deferral off catches up every waiting cell.
+  setDeferUpdates(deferUpdates) {
+    this.forEachGlyphCell((glyphCell) => {
+      const sectionDefers = !!this.glyphSections[glyphCell._sectionIndex]?.deferUpdates;
+      glyphCell.deferUpdates = deferUpdates && sectionDefers;
+    });
+    if (!deferUpdates) {
+      this.refreshStaleCells();
+    }
   }
 
   _addCellsIfNeeded(item) {
@@ -318,6 +367,11 @@ export class GlyphCellView extends HTMLElement {
         this.settingsController,
         this.locationKey
       );
+      glyphCell.deferUpdates = !!item.section.deferUpdates;
+      glyphCell.onStaleChanged = (cell) => {
+        this._staleCells.add(cell);
+        this.onStaleChanged?.();
+      };
       glyphCell._sectionIndex = item.sectionIndex;
       glyphCell._cellIndex = item.nextCellIndex++;
 
@@ -705,6 +759,8 @@ export class GlyphCellView extends HTMLElement {
       event.stopImmediatePropagation();
       this.onOpenSelectedGlyphs?.(event);
     } else if (
+      // Only typing keys go to the search.
+      ([...event.key].length === 1 || event.key === "Dead") &&
       !(event.metaKey || event.ctrlKey) &&
       event.target !== this.hiddenTextEntry &&
       !getActionIdentifierFromKeyEvent(event)

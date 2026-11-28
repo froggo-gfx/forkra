@@ -61,7 +61,7 @@ export class PopupMenu extends UnlitElement {
         html.span({}, [this.valueLabel]),
         html.createDomElement("inline-svg", {
           class: "chevron",
-          src: "/tabler-icons/chevron-up.svg",
+          src: "chevron-up",
         }),
       ]
     );

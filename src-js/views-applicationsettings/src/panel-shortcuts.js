@@ -1,4 +1,5 @@
 import {
+  actionsCanCollide,
   getActionIdentifiers,
   getActionInfo,
   getActionTitle,
@@ -21,7 +22,28 @@ function getShortCutsGrouped() {
   const shortCutsGrouped = {};
   for (const actionIdentifier of getActionIdentifiers()) {
     const actionInfo = getActionInfo(actionIdentifier);
-    const topic = actionInfo.topic || "9999-shortcuts.other";
+    let topic = actionInfo.topic || "9999-shortcuts.other";
+    if (actionIdentifier.startsWith("action.realtime.")) {
+      if (actionIdentifier.startsWith("action.realtime.measure")) {
+        topic = "0056-action-topics.measurement";
+      } else if (actionIdentifier.startsWith("action.realtime.snap-")) {
+        topic = "0054-action-topics.snapping";
+      } else if (
+        /\.(fixed-edge-point|fixed-edge-point-compress|independent-edge-point)$/.test(
+          actionIdentifier
+        )
+      ) {
+        topic = "0053-action-topics.ribbon-editing";
+      } else {
+        topic = "0052-action-topics.curve-editing";
+      }
+    } else if (
+      /^action\.(toggle-snapping|toggle-snap-diagonals|decrease-coarse-grid|increase-coarse-grid)$/.test(
+        actionIdentifier
+      )
+    ) {
+      topic = "0054-action-topics.snapping";
+    }
     if (!shortCutsGrouped[topic]) {
       shortCutsGrouped[topic] = [];
     }
@@ -48,6 +70,14 @@ addStyleSheet(`
 }
 .fontra-ui-shortcuts-panel-header {
   font-weight: bold;
+}
+.fontra-ui-shortcuts-navigation {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5em;
+}
+.fontra-ui-shortcuts-panel:focus {
+  outline: 2px solid var(--text-input-foreground-color);
 }
 .fontra-ui-shortcuts-panel-buttons {
   display: grid;
@@ -101,12 +131,37 @@ export class ShortCutsPanel extends MultiPanelBasePanel {
 
     this.panelElement.appendChild(containerButtons);
     const shortCutsGrouped = getShortCutsGrouped();
+    const navigation = html.createDomElement("nav", {
+      class: "fontra-ui-shortcuts-navigation",
+      ariaLabel: translate("shortcuts.groups"),
+    });
+    this.panelElement.appendChild(navigation);
     for (const topic of Object.keys(shortCutsGrouped).sort()) {
-      const container = html.div({ class: "fontra-ui-shortcuts-panel" }, []);
+      const title = translate(topic.slice(5));
+      const container = html.div(
+        {
+          class: "fontra-ui-shortcuts-panel",
+          tabindex: "-1",
+          role: "region",
+          ariaLabel: title,
+        },
+        []
+      );
+      navigation.appendChild(
+        html.input({
+          type: "button",
+          class: "fontra-button",
+          value: title,
+          onclick: () => {
+            container.scrollIntoView({ block: "start" });
+            container.focus({ preventScroll: true });
+          },
+        })
+      );
       container.appendChild(
         html.createDomElement("div", {
           class: "fontra-ui-shortcuts-panel-header",
-          innerHTML: translate(topic.slice(5)),
+          textContent: title,
         })
       );
       for (const actionIdentifier of shortCutsGrouped[topic]) {
@@ -203,8 +258,8 @@ function validateShortCutDefinition(key, definition) {
   }
   const warnings = [];
   for (const otherKey of getActionIdentifiers()) {
-    if (key === otherKey) {
-      // skip self
+    if (key === otherKey || !actionsCanCollide(key, otherKey)) {
+      // skip self, and actions that are never available in the same view
       continue;
     }
     for (const otherDefinition of getShortCuts(otherKey)) {
@@ -214,6 +269,13 @@ function validateShortCutDefinition(key, definition) {
         );
         break;
       }
+    }
+  }
+  for (const reserved of window.fontraDesktopHost?.reservedShortcuts || []) {
+    if (isShortCutDefinitionEqual(reserved, definition)) {
+      warnings.push(
+        `⚠️ ${translate("shortcuts.warning.exists", `Fontra Pak: ${reserved.title}`)}`
+      );
     }
   }
 
@@ -419,14 +481,15 @@ class ShortCutElement extends HTMLElement {
     const id = `shortcut-input-${this.actionIdentifier}`;
     this.append(
       html.div({
-        id: id,
-        tabindex: "0", // required for focus
-        class: "fontra-ui-shortcuts-panel-input",
-        innerHTML: getShortCutRepresentation(this.shortCutDefinition),
-        onkeydown: (event) => this.recordShortCut(id, event),
-        onkeyup: (event) => this.recordShortCutKeyUp(id, event),
-        onblur: (event) => this.handleOnBlur(id),
-        title: translate("shortcuts.tooltip.click-and-record"),
+        "id": id,
+        "tabindex": "0", // required for focus
+        "class": "fontra-ui-shortcuts-panel-input",
+        "innerHTML": getShortCutRepresentation(this.shortCutDefinition),
+        "onkeydown": (event) => this.recordShortCut(id, event),
+        "onkeyup": (event) => this.recordShortCutKeyUp(id, event),
+        "onblur": (event) => this.handleOnBlur(id),
+        "data-tooltip": translate("shortcuts.tooltip.click-and-record"),
+        "data-tooltipposition": "top",
       })
     );
 
@@ -436,19 +499,21 @@ class ShortCutElement extends HTMLElement {
 
     iconWrapper.append(
       html.createDomElement("icon-button", {
-        class: "fontra-ui-shortcuts-panel-icon",
-        src: "/tabler-icons/refresh.svg",
-        onclick: (event) => this.resetShortCut(id),
-        title: translate("shortcuts.tooltip.reset-to-default"),
+        "class": "fontra-ui-shortcuts-panel-icon",
+        "src": "refresh",
+        "onclick": (event) => this.resetShortCut(id),
+        "data-tooltip": translate("shortcuts.tooltip.reset-to-default"),
+        "data-tooltipposition": "top",
       })
     );
 
     iconWrapper.append(
       html.createDomElement("icon-button", {
-        class: "fontra-ui-shortcuts-panel-icon",
-        src: "/tabler-icons/x.svg",
-        onclick: (event) => this.deleteShortCut(id),
-        title: translate("shortcuts.tooltip.clear"),
+        "class": "fontra-ui-shortcuts-panel-icon",
+        "src": "close",
+        "onclick": (event) => this.deleteShortCut(id),
+        "data-tooltip": translate("shortcuts.tooltip.clear"),
+        "data-tooltipposition": "top",
       })
     );
 

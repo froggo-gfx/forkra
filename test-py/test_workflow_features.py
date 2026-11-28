@@ -1,3 +1,7 @@
+import io
+
+from fontTools.feaLib.parser import Parser
+
 from fontra.workflow.features import LayoutHandling, mergeFeatures, subsetFeatures
 
 mergeFeatureTextA = """\
@@ -124,6 +128,43 @@ def test_subsetFeatures():
     )
     assert ["A", "A.alt"] == sorted(subsettedGlyphMap)
     assert expectedSubsettedFeatureText == subsettedFeatureText
+
+
+def test_subsetFeatures_glyphClassDef():
+    featureText = """\
+@MARKS = [M M.unused];
+table GDEF {
+    GlyphClassDef [A A.unused], [], @MARKS, [];
+} GDEF;
+"""
+    subsettedFeatureText, subsettedGlyphMap = subsetFeatures(
+        featureText,
+        makeGlyphMap(["A", "A.unused", "M", "M.unused"]),
+        keepGlyphNames=["A", "M"],
+        layoutHandling=LayoutHandling.CLOSURE,
+    )
+    assert ["A", "M"] == sorted(subsettedGlyphMap)
+    assert "unused" not in subsettedFeatureText
+    Parser(io.StringIO(subsettedFeatureText), glyphNames={"A", "M"}).parse()
+
+
+def test_subsetFeatures_markToBase():
+    featureText = """\
+markClass M <anchor 0 0> @TOP;
+feature mark {
+    pos base A <anchor 100 700> mark @TOP;
+    pos base A.unused <anchor 100 700> mark @TOP;
+} mark;
+"""
+    subsettedFeatureText, subsettedGlyphMap = subsetFeatures(
+        featureText,
+        makeGlyphMap(["A", "A.unused", "M"]),
+        keepGlyphNames=["A", "M"],
+        layoutHandling=LayoutHandling.CLOSURE,
+    )
+    assert ["A", "M"] == sorted(subsettedGlyphMap)
+    assert "unused" not in subsettedFeatureText
+    assert "pos base A\n" in subsettedFeatureText
 
 
 def makeGlyphMap(glyphNames):

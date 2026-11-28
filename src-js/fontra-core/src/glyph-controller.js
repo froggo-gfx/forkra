@@ -8,6 +8,12 @@ import {
   findNearestLocationIndex,
 } from "./discrete-variation-model.js";
 import { VariationError } from "./errors.js";
+import {
+  FONTRA_INTERNAL_KEY,
+  FONTRA_INTERNAL_SCHEMA_VERSION,
+  FONTRA_INTERNAL_SECTIONS,
+  withoutNonInterpolableData,
+} from "./fontra-internal-schema.js";
 import { filterPathByPointIndices } from "./path-functions.js";
 import { PathHitTester } from "./path-hit-tester.js";
 import {
@@ -23,6 +29,13 @@ import {
 } from "./representation-cache.js";
 import { setPopFirst } from "./set-ops.js";
 import {
+  bulbRoleOfSide,
+  findGeneratedPathAddress,
+  getRibbonData,
+  getRibbonEdgePointPosition,
+  normalizeRibbonData,
+} from "./ribbon-model.js";
+import {
   Transform,
   decomposedToTransform,
   prependTransformToDecomposed,
@@ -31,6 +44,7 @@ import {
   areGuidelinesCompatible,
   assert,
   compare,
+  deepCopyObject,
   enumerate,
   filterObject,
   mapObjectValues,
@@ -688,6 +702,11 @@ export class StaticGlyphController {
     return this.instance.xAdvance;
   }
 
+  // Interpolated ribbon data at virtual positions, so ribbon display and hit tests work there.
+  get customData() {
+    return this.instance.customData;
+  }
+
   get yAdvance() {
     return this.instance.yAdvance;
   }
@@ -778,12 +797,20 @@ export class StaticGlyphController {
       component: componentIndices,
       anchor: anchorIndices,
       backgroundImage: backgroundImageIndices,
+      ribbonPoint: ribbonPointKeys,
+      ribbonEdgePoint: ribbonEdgePointKeys,
+      editableGeneratedPoint: editableGeneratedPointKeys,
+      editableGeneratedHandle: editableGeneratedHandleKeys,
     } = parseSelection(selection);
 
     pointIndices = pointIndices || [];
     componentIndices = componentIndices || [];
     anchorIndices = anchorIndices || [];
     backgroundImageIndices = backgroundImageIndices || [];
+    ribbonPointKeys = ribbonPointKeys || [];
+    ribbonEdgePointKeys = ribbonEdgePointKeys || [];
+    editableGeneratedPointKeys = editableGeneratedPointKeys || [];
+    editableGeneratedHandleKeys = editableGeneratedHandleKeys || [];
 
     const selectionRects = [];
     if (pointIndices.length) {
@@ -832,6 +859,80 @@ export class StaticGlyphController {
       const polygon = rectPoly.map((point) => affine.transformPointObject(point));
 
       selectionRects.push(rectFromPoints(polygon));
+    }
+
+    // Ribbon selections resolve by stable id, never by inverse geometry. Editable-generated addresses use the edge point anchor (bounds approximation).
+    const ribbonData = getRibbonData(this.instance);
+    const ribbonOutline = ribbonData ? { ribbonData, path: this.instance.path } : null;
+    if (
+      ribbonData &&
+      (ribbonPointKeys.length ||
+        ribbonEdgePointKeys.length ||
+        editableGeneratedPointKeys.length ||
+        editableGeneratedHandleKeys.length)
+    ) {
+      const findAddress = (contourId, pointId) => {
+        for (const contour of ribbonData.contours || []) {
+          if (`${contour.id}` !== `${contourId}`) continue;
+          const point = (contour.points || []).find(
+            (candidate) => `${candidate.id}` === `${pointId}`
+          );
+          if (point) {
+            return { contour, point };
+          }
+        }
+        return null;
+      };
+
+      for (const key of ribbonPointKeys) {
+        const [contourId, pointId] = `${key}`.split("/");
+        const address = findAddress(contourId, pointId);
+        if (address) {
+          selectionRects.push(centeredRect(address.point.x, address.point.y, 0));
+        }
+      }
+
+      const edgePointKeys = [
+        ...ribbonEdgePointKeys,
+        ...editableGeneratedPointKeys,
+        ...editableGeneratedHandleKeys,
+      ];
+      for (const key of edgePointKeys) {
+        const [contourId, pointId, side, role] = `${key}`.split("/");
+        if (bulbRoleOfSide(side)) {
+          const address = findGeneratedPathAddress(
+            ribbonData,
+            contourId,
+            pointId,
+            side,
+            role ?? "onCurve"
+          );
+          const position = address
+            ? this.instance.path.getPoint(
+                this.instance.path.getAbsolutePointIndex(
+                  address.pathContourIndex,
+                  address.contourPointIndex
+                )
+              )
+            : null;
+          if (position) {
+            selectionRects.push(centeredRect(position.x, position.y, 0));
+          }
+          continue;
+        }
+        if (side !== "left" && side !== "right") continue;
+        const address = findAddress(contourId, pointId);
+        if (!address) continue;
+        const position = getRibbonEdgePointPosition(
+          address.contour,
+          address.point,
+          side,
+          ribbonOutline
+        );
+        if (position) {
+          selectionRects.push(centeredRect(position.x, position.y, 0));
+        }
+      }
     }
 
     return unionRect(...selectionRects);
@@ -1315,7 +1416,7 @@ function makeEmptyComponentPlaceholderGlyph() {
   return StaticGlyph.fromObject({ path: path });
 }
 
-function ensureGlyphCompatibility(layers, glyphDependencies) {
+export function ensureGlyphCompatibility(layers, glyphDependencies) {
   const layerGlyphs = layers.map(({ glyph }) => glyph);
 
   const componentsAreCompatible = areComponentsCompatible(layerGlyphs);
@@ -1329,28 +1430,82 @@ function ensureGlyphCompatibility(layers, glyphDependencies) {
   }
 
   const guidelinesAreCompatible = areGuidelinesCompatible(layerGlyphs);
+  const interpolableCustomDatas = interpolableCustomDatasForMasters(layers);
 
-  return layers.map(({ sourceLocation, glyph, componentLocationFallbackValues }) =>
-    StaticGlyph.fromObject(
-      {
-        ...glyph,
-        components: componentsAreCompatible
-          ? normalizeComponents(
-              glyph,
-              sourceLocation,
-              componentLocationFallbackValues,
-              componentCustomDatasAreCompatible
-            )
-          : stripComponentCustomData(glyph.components),
-        anchors: glyph.anchors.slice().sort((a, b) => compare(a.name, b.name)),
-        guidelines: guidelinesAreCompatible
-          ? normalizeGuidelines(glyph.guidelines, true)
-          : [],
-        backgroundImage: undefined, // The background image isn't meant to interpolate
-      },
-      true // noCopy
-    )
+  return layers.map(
+    ({ sourceLocation, glyph, componentLocationFallbackValues }, layerIndex) =>
+      StaticGlyph.fromObject(
+        {
+          ...glyph,
+          components: componentsAreCompatible
+            ? normalizeComponents(
+                glyph,
+                sourceLocation,
+                componentLocationFallbackValues,
+                componentCustomDatasAreCompatible
+              )
+            : stripComponentCustomData(glyph.components),
+          anchors: glyph.anchors.slice().sort((a, b) => compare(a.name, b.name)),
+          guidelines: guidelinesAreCompatible
+            ? normalizeGuidelines(glyph.guidelines, true)
+            : [],
+          backgroundImage: undefined, // The background image isn't meant to interpolate
+          customData: interpolableCustomDatas[layerIndex],
+        },
+        true // noCopy
+      )
   );
+}
+
+// The ribbon is kept so new sources keep their recipe; markers, letterspacer, composition and source defaults are per source and dropped.
+// The ribbon is normalized first; a ribbon of a different shape is dropped from every master.
+function interpolableCustomDatasForMasters(layers) {
+  const customDatas = layers.map(({ glyph }) =>
+    withInterpolableRibbon(glyph.customData)
+  );
+  shareRibbonNextId(customDatas);
+  shareRibbonHandleOffsetKeys(customDatas);
+  const [first, ...rest] = customDatas;
+  for (const other of rest) {
+    try {
+      addItemwise(first, other);
+    } catch (error) {
+      return layers.map(({ glyph }) => withoutNonInterpolableData(glyph.customData));
+    }
+  }
+  return customDatas;
+}
+
+function withInterpolableRibbon(customData) {
+  const internal = customData?.[FONTRA_INTERNAL_KEY];
+  if (internal === undefined) {
+    return customData;
+  }
+  const stripped = { ...customData };
+  delete stripped[FONTRA_INTERNAL_KEY];
+  const ribbon = internal[FONTRA_INTERNAL_SECTIONS.RIBBON];
+  if (ribbon === undefined) {
+    return stripped;
+  }
+  stripped[FONTRA_INTERNAL_KEY] = {
+    schemaVersion: FONTRA_INTERNAL_SCHEMA_VERSION,
+    [FONTRA_INTERNAL_SECTIONS.RIBBON]: normalizeRibbonData(ribbon),
+  };
+  return stripped;
+}
+
+// nextId is an allocator bookmark: every master takes the highest, so it passes through unchanged.
+function shareRibbonNextId(customDatas) {
+  const ribbons = customDatas
+    .map((customData) => customData?.[FONTRA_INTERNAL_KEY]?.ribbon)
+    .filter((ribbon) => ribbon);
+  if (!ribbons.length) {
+    return;
+  }
+  const nextId = Math.max(...ribbons.map((ribbon) => ribbon.nextId));
+  for (const ribbon of ribbons) {
+    ribbon.nextId = nextId;
+  }
 }
 
 function areComponentsCompatible(glyphs) {
@@ -1493,7 +1648,8 @@ function areCustomDatasCompatible(customDatas) {
   return true;
 }
 
-function stripNonInterpolatablesAndSortAnchors(glyph) {
+// Exported for tests. Markers must be dropped here and in ensureGlyphCompatibility.
+export function stripNonInterpolatablesAndSortAnchors(glyph) {
   return StaticGlyph.fromObject(
     {
       ...glyph,
@@ -1508,6 +1664,8 @@ function stripNonInterpolatablesAndSortAnchors(glyph) {
       anchors: glyph.anchors.slice().sort((a, b) => compare(a.name, b.name)),
       guidelines: [],
       backgroundImage: undefined,
+      // The source panel reads this too, so both drop the ribbon and markers.
+      customData: withoutNonInterpolableData(glyph.customData),
     },
     true // noCopy
   );
@@ -1582,4 +1740,49 @@ export function roundComponentOrigins(components) {
       component.transformation.translateY
     );
   });
+}
+
+// Handle offsets are sparse: missing means zero. Fill every master with zeros and copy flags from the master that set them.
+// Masters detaching one handle differently still fail, and the ribbon is dropped.
+function shareRibbonHandleOffsetKeys(customDatas) {
+  const pointsById = new Map();
+  for (const customData of customDatas) {
+    const ribbon = customData?.[FONTRA_INTERNAL_KEY]?.ribbon;
+    for (const contour of ribbon?.contours || []) {
+      for (const point of contour.points) {
+        if (!point.handleOffsets) {
+          continue;
+        }
+        const key = `${contour.id}/${point.id}`;
+        if (!pointsById.has(key)) {
+          pointsById.set(key, []);
+        }
+        pointsById.get(key).push(point);
+      }
+    }
+  }
+
+  for (const points of pointsById.values()) {
+    const template = {};
+    for (const point of points) {
+      for (const [offsetKey, offset] of Object.entries(point.handleOffsets)) {
+        template[offsetKey] ||= zeroNumbers(offset);
+      }
+    }
+    for (const point of points) {
+      for (const [offsetKey, zeroed] of Object.entries(template)) {
+        point.handleOffsets[offsetKey] ||= deepCopyObject(zeroed);
+      }
+    }
+  }
+}
+
+function zeroNumbers(value) {
+  if (typeof value === "number") {
+    return 0;
+  }
+  if (!value || typeof value !== "object") {
+    return value;
+  }
+  return mapObjectValues(value, zeroNumbers);
 }

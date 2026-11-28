@@ -1,4 +1,5 @@
 import { Accordion } from "@fontra/web-components/ui-accordion.js";
+import { setDesktopPreference } from "./desktop-settings.js";
 import * as html from "./html-utils.js";
 import { translate } from "./localization.js";
 
@@ -51,7 +52,7 @@ export class MultiPanelController {
     ];
 
     this.headerAccordion.onItemOpenClose = (item, openClose) => {
-      localStorage.setItem(this.foldingStateLocalStorageKey, `${!!openClose}`);
+      setDesktopPreference(this.foldingStateLocalStorageKey, `${!!openClose}`);
     };
 
     headerContainer.appendChild(this.headerAccordion);

@@ -10,8 +10,9 @@ import {
 } from "@fontra/core/axis-ui.js";
 import { Backend } from "@fontra/core/backend-api.js";
 import { recordChanges } from "@fontra/core/change-recorder.js";
+import { planGlyphBuild, readDecomposition } from "@fontra/core/composition-build.js";
 import { reverseUndoRecord, UndoStack } from "@fontra/core/font-controller.js";
-import { makeFontraMenuBar } from "@fontra/core/fontra-menus.js";
+import { makeFontraMenuBar, rerouteViewPath } from "@fontra/core/fontra-menus.js";
 import { staticGlyphToGLIF } from "@fontra/core/glyph-glif.js";
 import { GlyphOrganizer } from "@fontra/core/glyph-organizer.js";
 import { pathToSVG } from "@fontra/core/glyph-svg.js";
@@ -48,7 +49,11 @@ import {
 import { VariableGlyph } from "@fontra/core/var-glyph.js";
 import { ViewController } from "@fontra/core/view-controller.js";
 import { GlyphCellView } from "@fontra/web-components/glyph-cell-view.js";
-import { MenuItemDivider, showMenu } from "@fontra/web-components/menu-panel.js";
+import {
+  MenuItemDivider,
+  menuItemHeading,
+  showMenu,
+} from "@fontra/web-components/menu-panel.js";
 import { dialogSetup, message } from "@fontra/web-components/modal-dialog.js";
 import { FontOverviewNavigation } from "./panel-navigation.js";
 
@@ -69,6 +74,7 @@ const persistentSettings = [
   { key: "groupByKeys" },
   { key: "projectGlyphSetSelection" },
   { key: "myGlyphSetSelection" },
+  { key: "createdGlyphsOnly" },
   { key: "cellMagnification" },
 ];
 
@@ -90,6 +96,7 @@ function getDefaultFontOverviewSettings() {
     myGlyphSets: {},
     projectGlyphSetSelection: [],
     myGlyphSetSelection: [],
+    createdGlyphsOnly: false,
     glyphSetErrors: {},
     cellMagnification: 1,
   };
@@ -131,6 +138,8 @@ export class FontOverviewController extends ViewController {
       { actionIdentifier: "action.copy" },
       { actionIdentifier: "action.paste" },
       { actionIdentifier: "action.delete" },
+      MenuItemDivider,
+      { actionIdentifier: "action.build-glyph" },
       MenuItemDivider,
       { actionIdentifier: "action.copy-glyphname" },
       { actionIdentifier: "action.copy-character" },
@@ -202,6 +211,7 @@ export class FontOverviewController extends ViewController {
         "myGlyphSets",
         "projectGlyphSetSelection",
         "myGlyphSetSelection",
+        "createdGlyphsOnly",
       ],
       (event) => {
         this.updateGlyphSelection();
@@ -213,7 +223,8 @@ export class FontOverviewController extends ViewController {
     this._updateFromWindowLocation();
 
     const { subscriptionPattern } = this.getSubscriptionPatterns();
-    await this.fontController.subscribeChanges(subscriptionPattern, false);
+    // Not awaited: the view builds while the server answers.
+    const subscribed = this.fontController.subscribeChanges(subscriptionPattern, false);
 
     const sidebarContainer = document.querySelector("#sidebar-container");
     const glyphCellViewContainer = document.querySelector("#glyph-cell-view-container");
@@ -265,6 +276,7 @@ export class FontOverviewController extends ViewController {
     document.addEventListener("keydown", (event) => this.handleKeyDown(event));
 
     this._updateGlyphItemList();
+    await subscribed;
   }
 
   async externalChange(change, isLiveChange) {
@@ -320,8 +332,16 @@ export class FontOverviewController extends ViewController {
   }
 
   async _updateGlyphSelection() {
-    const { combinedGlyphMap, shouldSort } =
+    // Restored settings ask before glyphs are listed; _updateGlyphItemList asks again.
+    if (!this._fontGlyphItemList) {
+      return;
+    }
+    const { combinedGlyphMap, combinedCharacterMap, shouldSort } =
       await this.glyphSetsController.getCombinedGlyphMap(this._fontGlyphItemList);
+
+    // Lets the build name glyphs the font lacks and grey out the item without rebuilding the map.
+    this._combinedGlyphMap = combinedGlyphMap;
+    this._combinedCharacterMap = combinedCharacterMap;
 
     let combinedItemList = glyphMapToItemList(combinedGlyphMap);
 
@@ -349,7 +369,47 @@ export class FontOverviewController extends ViewController {
     event.preventDefault();
 
     const { x, y } = event;
-    showMenu(this.getEditMenuItems(), { x: x + 1, y: y - 1 });
+    this.contextMenuPosition = { x: x, y: y };
+    const menuItems = [
+      menuItemHeading(translate("menubar.glyph")),
+      {
+        title: translate("menubar.edit"),
+        getItems: () => [
+          { actionIdentifier: "action.undo" },
+          { actionIdentifier: "action.redo" },
+          MenuItemDivider,
+          { actionIdentifier: "action.cut" },
+          { actionIdentifier: "action.copy" },
+          { actionIdentifier: "action.paste" },
+          { actionIdentifier: "action.delete" },
+          MenuItemDivider,
+          { actionIdentifier: "action.select-all" },
+          { actionIdentifier: "action.select-none" },
+        ],
+      },
+      { actionIdentifier: "action.build-glyph" },
+      { actionIdentifier: "action.copy-glyphname" },
+      { actionIdentifier: "action.copy-character" },
+      MenuItemDivider,
+      {
+        title: "Show kerning pairs",
+        enabled: () => !!this.glyphCellView.getSelectedGlyphInfo().length,
+        callback: () => this.showKerningPairs(),
+      },
+    ];
+    showMenu(menuItems, { x: x + 1, y: y - 1 });
+  }
+
+  showKerningPairs() {
+    const [info] = this.glyphCellView.getSelectedGlyphInfo();
+    if (!info) {
+      return;
+    }
+    const url = new URL(window.location);
+    url.hash = "";
+    url.searchParams.set("glyphName", info.glyphName);
+    url.pathname = rerouteViewPath(url.pathname, "kerning");
+    window.open(url.toString(), `fontra.kerning.${this.projectIdentifier}`);
   }
 
   openSelectedGlyphs() {
@@ -444,6 +504,14 @@ export class FontOverviewController extends ViewController {
       "action.delete",
       (event) => this.doDelete(),
       () => this.canCutCopyOrDelete()
+    );
+
+    registerActionCallbacks(
+      "action.build-glyph",
+      () => this.doBuildGlyphs(),
+      () => this.canBuildGlyphs(),
+      () =>
+        translatePlural("action.build-glyph", this.getSelectedGlyphNames().length || 1)
     );
 
     registerActionCallbacks(
@@ -893,6 +961,80 @@ export class FontOverviewController extends ViewController {
           this.glyphCellView.glyphSelection = new Set();
         },
       });
+    }
+  }
+
+  // Enabled only when every selected glyph has a decomposition and all its parts exist.
+  canBuildGlyphs() {
+    const glyphNames = this.getSelectedGlyphNames();
+    if (!glyphNames.length) {
+      return false;
+    }
+    return glyphNames.every(
+      (glyphName) =>
+        readDecomposition(
+          this.fontController,
+          glyphName,
+          this._combinedGlyphMap,
+          this._combinedCharacterMap
+        ).status === "ok"
+    );
+  }
+
+  // One change for all glyphs: one undo.
+  async doBuildGlyphs() {
+    const glyphNames = this.getSelectedGlyphNames();
+    const plans = [];
+    for (const glyphName of glyphNames) {
+      const plan = await planGlyphBuild(
+        this.fontController,
+        glyphName,
+        this._combinedGlyphMap,
+        this._combinedCharacterMap
+      );
+      if (plan.status === "built") {
+        plans.push({ glyphName, plan });
+      }
+    }
+    if (!plans.length) {
+      return;
+    }
+
+    const glyphMap = this.fontController.glyphMap;
+    const glyphs = await this.fontController.getMultipleGlyphs(
+      plans.filter(({ plan }) => !plan.created).map(({ glyphName }) => glyphName)
+    );
+
+    const root = { glyphs, glyphMap };
+    const changes = recordChanges(root, (root) => {
+      for (const { glyphName, plan } of plans) {
+        if (plan.created) {
+          plan.apply(plan.varGlyph);
+          root.glyphs[glyphName] = plan.varGlyph;
+          root.glyphMap[glyphName] = [plan.codePoint];
+        } else {
+          plan.apply(root.glyphs[glyphName]);
+        }
+      }
+    });
+
+    // recordChanges mutated the controller's glyphMap, but root.glyphs is a throwaway, so applyChange must put the glyph in the cache (as paste does).
+    await this.fontController.applyChange(changes.change);
+
+    {
+      const glyphSelection = this.glyphCellView.glyphSelection;
+      await this.postChange(
+        changes,
+        translatePlural("action.build-glyph", plans.length).toLowerCase(),
+        {
+          undoCallback: () => {
+            this.glyphCellView.glyphSelection = glyphSelection;
+          },
+          redoCallback: () => {
+            this.glyphCellView.glyphSelection = glyphSelection;
+          },
+        }
+      );
     }
   }
 

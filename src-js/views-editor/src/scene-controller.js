@@ -1,4 +1,5 @@
 import { registerAction } from "@fontra/core/actions.js";
+import { applicationSettingsController } from "@fontra/core/application-settings.js";
 import {
   ShowLocationSettings,
   setShowEffectiveLocationDefaults,
@@ -24,10 +25,21 @@ import {
   getMyGlyphSets,
   readProjectGlyphSets,
 } from "@fontra/core/glyphsets-controller.js";
+import {
+  balancePathInPlace,
+  expandToJoints,
+  harmonizePathInPlace,
+} from "@fontra/core/harmonization.js";
+import * as html from "@fontra/core/html-utils.js";
 import { translate, translatePlural } from "@fontra/core/localization.js";
+import {
+  keepBalancedWithinTolerance,
+  simplifyContourCompatible,
+} from "@fontra/core/path-simplification.js";
 import { MouseTracker } from "@fontra/core/mouse-tracker.js";
 import { ObservableController } from "@fontra/core/observable-object.ts";
 import {
+  addOverlapToPath,
   connectContours,
   scalePoint,
   splitPathAtPointIndices,
@@ -50,6 +62,22 @@ import {
 } from "@fontra/core/set-ops.js";
 import { ShaperController } from "@fontra/core/shaper-controller.js";
 import {
+  RIBBON_CONVERSION_REFUSALS,
+  appendRibbonContourFromPathContour,
+  ribbonConversionRefusal,
+} from "@fontra/core/ribbon-from-contour.js";
+import {
+  RIBBON_SOURCE_DEFAULT_KEYS,
+  clearRibbonData,
+  getRibbonContour,
+  getRibbonData,
+  getRibbonGlyphCase,
+  resolveEffectiveRibbonBaseWidth,
+  resolveEffectiveSourceRibbonDefault,
+  setRibbonData,
+} from "@fontra/core/ribbon-model.js";
+import { SNAP_PARAMETERS, setSnapParameter } from "@fontra/core/snapping.js";
+import {
   arrowKeyDeltas,
   assert,
   commandKeyProperty,
@@ -69,9 +97,72 @@ import { GlyphSource, Layer } from "@fontra/core/var-glyph.js";
 import { isLocationAtDefault } from "@fontra/core/var-model.js";
 import { VarPackedPath, packContour } from "@fontra/core/var-path.js";
 import * as vector from "@fontra/core/vector.js";
-import { dialog, message } from "@fontra/web-components/modal-dialog.js";
+import { dialog, dialogSetup, message } from "@fontra/web-components/modal-dialog.js";
+import {
+  componentCountOf,
+  recordComponentDelete,
+  recordComponentInsert,
+} from "./composition-editing.js";
+import { completeViewInfo } from "./canvas-split-model.js";
 import { EditBehaviorFactory } from "./edit-behavior.js";
+import { recordMarkerAnchorRefresh } from "./marker-editing.js";
 import { SceneModel } from "./scene-model.js";
+import {
+  applyGeneratedContourRemap,
+  applyRibbonEditInPlace,
+  computeGeneratedContourRemap,
+  createEditableGeneratedHandleTargetEntries,
+  createEditableGeneratedPointTargetEntries,
+  createRibbonEdgePointTargetEntries,
+  getSelectionTargetKinds,
+  getRibbonModifierBehaviorName,
+  getRibbonEdgePointBehaviorName,
+  isFixedEdgePointBehaviorName,
+  makeRibbonModifierOptions,
+  makeRibbonPointKey,
+  makeRibbonPointTargetEntry,
+  makeRibbonTensionAwareTargetEntry,
+  parseRibbonPointKey,
+  recordRibbonContourIndexShift,
+  setBulbReferencePreview,
+} from "./ribbon-editing.js";
+import {
+  closePanelRibbonContours,
+  harmonizePanelRibbonPoints,
+  simplifyPanelRibbonContours,
+  joinPanelRibbonContours,
+  splitPanelRibbonContours,
+  togglePanelContourReversed,
+} from "./ribbon-panel-edits.js";
+import { ribbonContourEndpointIndices } from "./ribbon-panel-model.js";
+import { forceRefreshSnapping } from "./snapping-interactions.js";
+import {
+  BASE_EXPAND_BEHAVIOR_NAME,
+  createBaseExpandTargetEntries,
+  getBaseExpandBehaviorName,
+} from "./base-expand-editing.js";
+import {
+  HANDLE_LENGTH_BEHAVIOR_NAME,
+  createHandleLengthTargetEntries,
+  getHandleLengthBehaviorName,
+} from "./handle-length-editing.js";
+import {
+  POINT_SLIDE_BEHAVIOR_NAME,
+  PointSlideNudge,
+  getPointSlideBehaviorName,
+} from "./point-slide-editing.js";
+import {
+  createTensionAwareTargetEntries,
+  getTensionAwareBehaviorName,
+  isRibbonTensionAwareBehaviorName,
+} from "./tension-aware-editing.js";
+
+// Reason recorded when a right-click cancels a drag.
+const DRAG_CANCELLED = "drag-cancelled";
+
+// Simplify tolerance range, in font units.
+const MIN_SIMPLIFY_TOLERANCE = 1;
+const MAX_SIMPLIFY_TOLERANCE = 10;
 
 // Minimum pixels per em and maximum pixels per unit for zooming out and in.
 //
@@ -90,6 +181,65 @@ import { SceneModel } from "./scene-model.js";
 const MIN_PIX_PER_EM = 5;
 const MAX_PIX_PER_UNIT = 200;
 
+// Simplifies a contour across masters at the smallest whole-unit tolerance that removes a point, else the smallest that changes it. Returns results and tolerance, or null.
+function simplifyWithLeastDeviation(perMaster, options = {}) {
+  let gentlest = null;
+  const before = perMaster[0].points.length;
+  for (
+    let tolerance = MIN_SIMPLIFY_TOLERANCE;
+    tolerance <= MAX_SIMPLIFY_TOLERANCE;
+    tolerance++
+  ) {
+    const results = simplifyContourCompatible(perMaster, { ...options, tolerance });
+    if (!results) {
+      continue;
+    }
+    if (results[0].points.length < before) {
+      return { results, tolerance };
+    }
+    gentlest = gentlest ?? { results, tolerance };
+  }
+  return gentlest;
+}
+
+// Same search and balance for ribbon centerlines per master; survivors keep `sourceIndex` so point data carries over.
+function simplifyCenterlines(perMaster) {
+  const simplified = simplifyWithLeastDeviation(perMaster, { keepSourceIndex: true });
+  if (!simplified) {
+    return null;
+  }
+  const { results, tolerance } = simplified;
+  return results.map((result, layerIndex) => {
+    const path = VarPackedPath.fromUnpackedContours([result]);
+    balancePathInPlace(path, [...Array(path.numPoints).keys()]);
+    const kept = keepBalancedWithinTolerance(
+      perMaster[layerIndex],
+      result,
+      path.getUnpackedContour(0),
+      tolerance
+    );
+    return {
+      ...result,
+      points: result.points.map((point, i) => ({
+        ...point,
+        x: kept.points[i].x,
+        y: kept.points[i].y,
+      })),
+    };
+  });
+}
+
+function pointIndicesOfContours(path, contourIndices) {
+  const indices = [];
+  for (const contourIndex of contourIndices) {
+    const count = path.getNumPointsOfContour(contourIndex);
+    for (let i = 0; i < count; i++) {
+      indices.push(path.getAbsolutePointIndex(contourIndex, i));
+    }
+  }
+  return indices;
+}
+
 export const numQuadraticOffCurvePointsOptions = [1, 2, 3, 4, 5];
 
 export class SceneController {
@@ -105,7 +255,15 @@ export class SceneController {
     this.autoViewBox = true;
 
     this.setupSceneSettings();
-
+    this.sceneSettingsController.setItem("coarseGridSpacing", 10);
+    this.sceneSettingsController.setItem("snappingEnabled", true);
+    this.sceneSettingsController.setItem("speedPunkPeakHeightUpm", 24);
+    this.sceneSettingsController.setItem("speedPunkReferenceTurnDegrees", 90);
+    this.sceneSettingsController.setItem("speedPunkColorFlatTurnDegrees", 30);
+    this.sceneSettingsController.setItem("speedPunkColorTightTurnDegrees", 120);
+    this.sceneSettingsController.setItem("speedPunkSharpness", 1);
+    this.sceneSettingsController.setItem("speedPunkOpacity", 0.5);
+    this.sceneSettings = this.sceneSettingsController.model;
     this.visualizationLayersSettings = visualizationLayersSettings;
 
     // We need to do isPointInPath without having a context, we'll pass a bound method
@@ -137,7 +295,12 @@ export class SceneController {
   }
 
   setupSceneSettings() {
-    this.sceneSettingsController = new ObservableController(getSceneSettingsDefaults());
+    this.sceneSettingsController = new ObservableController({
+      ...getSceneSettingsDefaults(),
+      gridSnapEnabled: true,
+      // The undo record just applied, so panels can restore state stored with it. Set by doUndoRedo.
+      lastUndoRedoInfo: null,
+    });
     this.sceneSettings = this.sceneSettingsController.model;
 
     this.sceneSettings.viewBox = this.canvasController.getViewBox();
@@ -321,7 +484,7 @@ export class SceneController {
     );
 
     this.sceneSettingsController.addKeyListener(
-      ["projectGlyphSetSelection", "myGlyphSetSelection"],
+      ["projectGlyphSetSelection", "myGlyphSetSelection", "createdGlyphsOnly"],
       updateCombinedGlyphAndCharacterMapping
     );
 
@@ -413,6 +576,13 @@ export class SceneController {
         await this.sceneSettingsController.waitForKeyChange(waitKeyAfter, false, 20);
       }
     }
+  }
+
+  // Replaces the whole view; missing keys get defaults.
+  async replaceSceneSettingsFromViewInfo(viewInfo) {
+    await this.updateSceneSettingsFromViewInfo(
+      completeViewInfo(viewInfo, persistentSceneSettings, getSceneSettingsDefaults())
+    );
   }
 
   getViewInfoFromSceneSettings() {
@@ -563,6 +733,17 @@ export class SceneController {
   }
 
   setupSettingsListeners() {
+    this.sceneSettingsController.addKeyListener("coarseGridSpacing", () => {
+      this._updateCoarseGridRuntimeSpacing();
+      this.canvasController.requestUpdate();
+    });
+
+    this.visualizationLayersSettings.addKeyListener("fontra.coarse.grid", () => {
+      this._updateCoarseGridRuntimeSpacing();
+      this.canvasController.requestUpdate();
+    });
+    this._updateCoarseGridRuntimeSpacing();
+
     this.sceneSettingsController.addKeyListener("selectedGlyph", (event) => {
       this._resetStoredGlyphPosition();
     });
@@ -629,11 +810,20 @@ export class SceneController {
     );
   }
 
+  _updateCoarseGridRuntimeSpacing() {
+    window.coarseGridSpacing = this.visualizationLayersSettings.model[
+      "fontra.coarse.grid"
+    ]
+      ? this.sceneSettings.coarseGridSpacing || 1
+      : 1;
+  }
+
   setupEventHandling() {
     this.mouseTracker = new MouseTracker({
       drag: async (eventStream, initialEvent) =>
         await this.handleDrag(eventStream, initialEvent),
       hover: (event) => this.handleHover(event),
+      cancel: () => this.cancelDrag(),
       element: this.canvasController.canvas,
     });
     this._eventElement = document.createElement("div");
@@ -649,6 +839,67 @@ export class SceneController {
   setupContextMenuActions() {
     const topic = "0030-action-topics.menu.edit";
 
+    registerAction("action.lock-background-images", { topic }, () => {
+      this.sceneSettings.backgroundImagesAreLocked =
+        !this.sceneSettings.backgroundImagesAreLocked;
+      if (!this.sceneSettings.backgroundImagesAreLocked) {
+        // If background images are hidden, show them
+        this.visualizationLayersSettings.model["fontra.background-image"] = true;
+      }
+    });
+  }
+
+  // Editor-only: the kerning view moves no points and has no grid, freeing these keys there.
+  setupGlyphEditingActions() {
+    const topic = "0030-action-topics.menu.edit";
+
+    registerAction(
+      "action.decrease-coarse-grid",
+      { titleKey: "action.decrease-coarse-grid", defaultShortCuts: [{ baseKey: "f" }] },
+      () => {
+        const v = this.sceneSettings.coarseGridSpacing;
+        if (v > 5) this.sceneSettingsController.setItem("coarseGridSpacing", v - 5);
+      }
+    );
+
+    registerAction(
+      "action.toggle-snapping",
+      {
+        titleKey: "action.toggle-snapping",
+        defaultShortCuts: [{ baseKey: "g", shiftKey: true }],
+      },
+      () => {
+        this.sceneSettingsController.setItem(
+          "snappingEnabled",
+          !this.sceneSettings.snappingEnabled
+        );
+        // Toggling snapping refreshes so stale guides and snaps are cleared.
+        forceRefreshSnapping(this);
+        this.canvasController.requestUpdate();
+      }
+    );
+
+    registerAction(
+      "action.toggle-snap-diagonals",
+      {
+        titleKey: "action.toggle-snap-diagonals",
+        defaultShortCuts: [{ baseKey: "r", shiftKey: true }],
+      },
+      () => {
+        setSnapParameter("diagonalsEnabled", SNAP_PARAMETERS.diagonalsEnabled ? 0 : 1);
+        this.canvasController.requestUpdate();
+      }
+    );
+
+    registerAction(
+      "action.increase-coarse-grid",
+      { titleKey: "action.increase-coarse-grid", defaultShortCuts: [{ baseKey: "g" }] },
+      () => {
+        const v = this.sceneSettings.coarseGridSpacing;
+        if (v < 40) this.sceneSettingsController.setItem("coarseGridSpacing", v + 5);
+      }
+    );
+
     registerAction(
       "action.join-contours",
       {
@@ -657,7 +908,12 @@ export class SceneController {
         defaultShortCuts: [{ baseKey: "j", commandKey: true }],
       },
       () => {
-        if (this.contextMenuState.joinContourSelection?.length === 2) {
+        // Ribbon first: centerline selections are never path selections, and generated outlines are not selectable points.
+        if (this.contextMenuState.ribbonJoinSelection?.length === 2) {
+          this.doJoinSelectedRibbonContours();
+        } else if (this.contextMenuState.ribbonCloseSelection?.length) {
+          this.doCloseSelectedRibbonContours();
+        } else if (this.contextMenuState.joinContourSelection?.length === 2) {
           this.doJoinSelectedOpenContours();
         } else {
           this.doCloseSelectedOpenContours();
@@ -665,21 +921,37 @@ export class SceneController {
       },
       () =>
         this.contextMenuState.joinContourSelection?.length ||
-        this.contextMenuState.openContourSelection?.length
+        this.contextMenuState.openContourSelection?.length ||
+        this.contextMenuState.ribbonJoinSelection?.length ||
+        this.contextMenuState.ribbonCloseSelection?.length
     );
 
     registerAction(
       "action.break-contour",
       { topic },
       () => this.doBreakSelectedContours(),
-      () => this.contextMenuState.pointSelection?.length
+      () =>
+        this.contextMenuState.pointSelection?.length ||
+        this.contextMenuState.ribbonPointSelection?.length
     );
 
     registerAction(
       "action.reverse-contour",
       { topic },
       () => this.doReverseSelectedContours(),
-      () => this.contextMenuState.pointSelection?.length
+      () =>
+        this.contextMenuState.pointSelection?.length ||
+        this.contextMenuState.ribbonContourIds?.length
+    );
+
+    registerAction(
+      "action.simplify-contour",
+      { topic },
+      () => this.doSimplifySelectedContours(),
+      () =>
+        this.wholeGlyphApplies() ||
+        this.contextMenuState.simplifiableContours?.length ||
+        this.contextMenuState.ribbonContourIds?.length
     );
 
     registerAction(
@@ -687,6 +959,20 @@ export class SceneController {
       { topic },
       () => this.doSetStartPoint(),
       () => this.contextMenuState.pointSelection?.length
+    );
+
+    registerAction(
+      "action.realize-ribbon-contours",
+      { topic },
+      () => this.doRealizeRibbonContours(),
+      () => this.contextMenuState.ribbonPointSelection?.length
+    );
+
+    registerAction(
+      "action.convert-contour-to-ribbon",
+      { topic },
+      () => this.doConvertContoursToRibbon(),
+      () => this.contextMenuState.convertibleContours?.length
     );
 
     registerAction(
@@ -699,14 +985,25 @@ export class SceneController {
       () => !!this.contextMenuState?.componentSelection?.length
     );
 
-    registerAction("action.lock-background-images", { topic }, () => {
-      this.sceneSettings.backgroundImagesAreLocked =
-        !this.sceneSettings.backgroundImagesAreLocked;
-      if (!this.sceneSettings.backgroundImagesAreLocked) {
-        // If background images are hidden, show them
-        this.visualizationLayersSettings.model["fontra.background-image"] = true;
-      }
-    });
+    registerAction(
+      "action.add-overlap",
+      {
+        topic,
+        defaultShortCuts: [{ baseKey: "o", commandKey: true, shiftKey: true }],
+      },
+      () => this.doAddOverlap(),
+      () => this.contextMenuState.pointSelection?.length
+    );
+
+    registerAction("action.harmonize", { topic }, () => this.doHarmonize());
+    for (const [mode, useG3] of [
+      ["g2", false],
+      ["g3", true],
+    ]) {
+      registerAction(`action.harmonize-${mode}`, { topic }, () =>
+        this.doHarmonize({ useG3 })
+      );
+    }
   }
 
   setAutoViewBox() {
@@ -874,6 +1171,8 @@ export class SceneController {
     this.selectedTool = tool;
     this.selectedTool?.activate();
     this.hoverSelection = new Set();
+    this.hoveredGeneratedSegment = undefined;
+    this._dispatchEvent("selectedToolChanged");
     this.updateHoverState();
     this.canvasController.requestUpdate();
   }
@@ -913,23 +1212,162 @@ export class SceneController {
       dy *= this.applicationSettings.arrowKeyNudgeValue;
     }
     const delta = { x: dx, y: dy };
+    const parsedSelection = parseSelection(this.selection);
+    const hasGeneratedHandleSelection =
+      !!parsedSelection.editableGeneratedHandle?.length;
+    const hasEdgePointSelection = !!parsedSelection.ribbonEdgePoint?.length;
+    const hasGeneratedPointSelection = !!parsedSelection.editableGeneratedPoint?.length;
+    const hasEdgePointLikeSelection =
+      hasEdgePointSelection || hasGeneratedPointSelection;
+    const isFixedEdgePointBehavior = isFixedEdgePointBehaviorName;
+    const modifiers = {
+      fixedEdgePointMode: this.selectedTool?.fixedEdgePointMode === true,
+      fixedEdgePointCompressMode:
+        this.selectedTool?.fixedEdgePointCompressMode === true,
+      tangentEdgePointMode: this.selectedTool?.tangentEdgePointMode === true,
+      tensionAwareMode: this.selectedTool?.tensionAwareMode === true,
+      independentEdgePointMode: this.selectedTool?.independentEdgePointMode === true,
+      powerTensionAwareMode: this.selectedTool?.powerTensionAwareMode === true,
+      pointSlideMode: this.selectedTool?.pointSlideMode === true,
+      handleLengthMode: this.selectedTool?.handleLengthMode === true,
+    };
+    const targetKinds = getSelectionTargetKinds(this.selection);
+    const isGeneratedContour = (contourIndex) =>
+      this.sceneModel.isGeneratedPathContour(contourIndex);
+    // An arrow key is a one-step drag, so X and C apply; Shift is the coarse step.
+    const tensionAwareName = getTensionAwareBehaviorName(modifiers, targetKinds, event);
     await this.editGlyph((sendIncrementalChange, glyph) => {
-      const layerInfo = Object.entries(
-        this.getEditingLayerFromGlyphLayers(glyph.layers)
-      ).map(([layerName, layerGlyph]) => {
+      const editingLayers = this.getEditingLayerFromGlyphLayers(glyph.layers);
+      const editLayerName = this.sceneSettings.editLayerName;
+      const editLayerGlyph =
+        editingLayers[editLayerName] || Object.values(editingLayers)[0];
+      const referenceRibbonData = getRibbonData(editLayerGlyph);
+      // Same order as the pointer drag. V, B and D/S on an outline read the edit layer.
+      const behaviorName =
+        tensionAwareName ||
+        getRibbonModifierBehaviorName(event, modifiers, targetKinds) ||
+        getPointSlideBehaviorName(
+          modifiers,
+          targetKinds,
+          this.selection,
+          editLayerGlyph,
+          {
+            isGeneratedContour,
+          }
+        ) ||
+        getHandleLengthBehaviorName(
+          modifiers,
+          targetKinds,
+          this.selection,
+          editLayerGlyph,
+          { isGeneratedContour }
+        ) ||
+        getBaseExpandBehaviorName(modifiers, targetKinds, this.selection) ||
+        (hasEdgePointLikeSelection
+          ? getRibbonEdgePointBehaviorName(event, modifiers)
+          : event.altKey
+            ? "alternate"
+            : "default");
+      const orderedLayers = Object.entries(editingLayers).sort(
+        ([a], [b]) => (b === editLayerName) - (a === editLayerName)
+      );
+      // Consecutive V presses slide from the first press's start.
+      this._pointSlideNudge ??= new PointSlideNudge();
+      const slideEntries =
+        behaviorName === POINT_SLIDE_BEHAVIOR_NAME
+          ? this._pointSlideNudge.targetEntries(
+              orderedLayers,
+              orderedLayers[0][0],
+              this.selection,
+              delta,
+              { isGeneratedContour }
+            )
+          : null;
+      const layerInfo = orderedLayers.map(([layerName, layerGlyph]) => {
+        const nudgeEntries = slideEntries
+          ? slideEntries.get(layerName)
+          : behaviorName === HANDLE_LENGTH_BEHAVIOR_NAME
+            ? createHandleLengthTargetEntries(layerGlyph, this.selection, {
+                isGeneratedContour,
+                referenceRibbonData,
+              })
+            : behaviorName === BASE_EXPAND_BEHAVIOR_NAME
+              ? createBaseExpandTargetEntries(layerGlyph, this.selection, null, {
+                  isGeneratedContour,
+                })
+              : null;
+        const modifierOptions = makeRibbonModifierOptions(behaviorName, {
+          referenceRibbonData,
+        });
+        // Ribbon X corrections go through the ribbon entry.
+        const ribbonTensionAwareEntry = isRibbonTensionAwareBehaviorName(
+          tensionAwareName
+        )
+          ? makeRibbonTensionAwareTargetEntry(
+              layerGlyph,
+              this.selection,
+              referenceRibbonData,
+              tensionAwareName
+            )
+          : null;
+        const targetEntries = nudgeEntries
+          ? nudgeEntries
+          : ribbonTensionAwareEntry
+            ? [ribbonTensionAwareEntry]
+            : tensionAwareName
+              ? createTensionAwareTargetEntries(
+                  layerGlyph,
+                  this.selection,
+                  tensionAwareName,
+                  {
+                    isGeneratedContour: (contourIndex) =>
+                      this.sceneModel.isGeneratedPathContour(contourIndex),
+                    scalingEditBehavior: this.selectedTool.scalingEditBehavior,
+                  }
+                )
+              : hasGeneratedHandleSelection
+                ? createEditableGeneratedHandleTargetEntries(
+                    layerGlyph,
+                    this.selection,
+                    behaviorName,
+                    modifierOptions
+                  )
+                : hasEdgePointLikeSelection && !isFixedEdgePointBehavior(behaviorName)
+                  ? [
+                      ...createRibbonEdgePointTargetEntries(
+                        layerGlyph,
+                        this.selection,
+                        behaviorName,
+                        modifierOptions
+                      ),
+                      ...createEditableGeneratedPointTargetEntries(
+                        layerGlyph,
+                        this.selection,
+                        behaviorName,
+                        modifierOptions
+                      ),
+                    ]
+                  : [
+                      makeRibbonPointTargetEntry(
+                        layerGlyph,
+                        this.selection,
+                        behaviorName,
+                        referenceRibbonData,
+                        modifierOptions
+                      ),
+                    ].filter((entry) => entry);
         const behaviorFactory = new EditBehaviorFactory(
           layerGlyph,
           this.selection,
-          this.selectedTool.scalingEditBehavior
+          this.selectedTool.scalingEditBehavior,
+          { targetEntries }
         );
         return {
           layerName,
           layerGlyph,
           changePath: ["layers", layerName, "glyph"],
           pathPrefix: [],
-          editBehavior: behaviorFactory.getBehavior(
-            event.altKey ? "alternate" : "default"
-          ),
+          editBehavior: behaviorFactory.getBehavior(behaviorName),
         };
       });
 
@@ -943,6 +1381,7 @@ export class SceneController {
           consolidateChanges(editBehavior.rollbackChange, changePath)
         );
       }
+      if (slideEntries) this._pointSlideNudge.remember(orderedLayers);
 
       let changes = ChangeCollector.fromChanges(
         consolidateChanges(editChanges),
@@ -1020,10 +1459,73 @@ export class SceneController {
         relevantSelection = this.selection;
       }
     }
-    const { point: pointSelection, component: componentSelection } =
-      parseSelection(relevantSelection);
+    const {
+      point: pointSelection,
+      component: componentSelection,
+      ribbonPoint: ribbonPointSelection,
+      ribbonEdgePoint: ribbonEdgePointSelection,
+    } = parseSelection(relevantSelection);
     this.contextMenuState.pointSelection = pointSelection;
     this.contextMenuState.componentSelection = componentSelection;
+    this.contextMenuState.ribbonPointSelection = ribbonPointSelection;
+    // Ribbon contours targeted by the click (edge points count for their contour; the contour id is the first key field).
+    this.contextMenuState.ribbonContourIds = [
+      ...new Set(
+        [...(ribbonPointSelection || []), ...(ribbonEdgePointSelection || [])]
+          .map((item) => Number(`${item}`.split("/")[0]))
+          .filter((contourId) => Number.isInteger(contourId))
+      ),
+    ];
+
+    // Drawn contours convertible to centerlines; never generated ones.
+    this.contextMenuState.convertibleContours = [
+      ...new Set(
+        (pointSelection || []).map(
+          (pointIndex) =>
+            this.sceneModel
+              .getSelectedPositionedGlyph()
+              ?.glyph?.instance?.path?.getContourAndPointIndex(pointIndex)?.[0]
+        )
+      ),
+    ].filter(
+      (contourIndex) =>
+        Number.isInteger(contourIndex) &&
+        !this.sceneModel.isGeneratedPathContour(contourIndex)
+    );
+
+    // Contours with a selected on-curve; generated contours excluded.
+    const editPath =
+      this.sceneModel.getSelectedPositionedGlyph()?.glyph?.instance?.path;
+    this.contextMenuState.simplifiableContours = editPath
+      ? [
+          ...new Set(
+            (pointSelection || [])
+              .filter((pointIndex) => !editPath.getPoint(pointIndex)?.type)
+              .map((pointIndex) => editPath.getContourIndex(pointIndex))
+          ),
+        ].filter(
+          (contourIndex) =>
+            Number.isInteger(contourIndex) &&
+            !this.sceneModel.isGeneratedPathContour(contourIndex)
+        )
+      : [];
+
+    // Selected centerline points answer join and close; edge points name a contour, not an end.
+    const ribbonEnds = getSelectedRibbonOpenEnds(
+      this.sceneModel._getEditLayerRibbonData(
+        this.sceneModel.getSelectedPositionedGlyph()
+      ),
+      ribbonPointSelection
+    );
+    this.contextMenuState.ribbonJoinSelection =
+      ribbonEnds.length === 2 && ribbonEnds[0].contourId !== ribbonEnds[1].contourId
+        ? ribbonEnds
+        : [];
+    this.contextMenuState.ribbonCloseSelection =
+      ribbonEnds.length &&
+      ribbonEnds.every((end) => end.contourId === ribbonEnds[0].contourId)
+        ? [ribbonEnds[0]]
+        : [];
 
     const glyphController = this.sceneModel.getSelectedPositionedGlyph().glyph;
     this.contextMenuState.openContourSelection = glyphController.canEdit
@@ -1037,50 +1539,315 @@ export class SceneController {
       : [];
   }
 
-  getContextMenuItems(event) {
-    const contextMenuItems = [
+  getContextMenuSections() {
+    const pathOperation = (key) => ({
+      actionIdentifier: `action.selection-transformation.path-operations.${key}`,
+    });
+    return {
+      glyph: [
+        {
+          title: () =>
+            this.contextMenuState.joinContourSelection?.length === 2 ||
+            this.contextMenuState.ribbonJoinSelection?.length === 2
+              ? translate("action.join-contours")
+              : translatePlural(
+                  "action.close-contour",
+                  this.contextMenuState.openContourSelection?.length ||
+                    this.contextMenuState.ribbonCloseSelection?.length
+                ),
+          actionIdentifier: "action.join-contours",
+        },
+        { actionIdentifier: "action.break-contour" },
+        { actionIdentifier: "action.reverse-contour" },
+        { actionIdentifier: "action.set-contour-start" },
+        {
+          title: translate("action.glyph.convert-curves"),
+          getItems: () => [
+            { actionIdentifier: "action.glyph.convert-curves-to-cubic" },
+            ...numQuadraticOffCurvePointsOptions.map((i) => ({
+              actionIdentifier: `action.glyph.convert-curves-to-quadratic-${i}`,
+            })),
+          ],
+        },
+      ],
+      objects: [
+        {
+          title: () =>
+            translatePlural(
+              "action.decompose-component",
+              this.contextMenuState.componentSelection?.length
+            ),
+          actionIdentifier: "action.decompose-component",
+        },
+        { actionIdentifier: "action.glyph.add-background-image" },
+        {
+          title: () =>
+            translate(
+              this.sceneSettings.backgroundImagesAreLocked
+                ? "action.unlock-background-images"
+                : "action.lock-background-images"
+            ),
+          actionIdentifier: "action.lock-background-images",
+        },
+      ],
+      smartActions: [
+        { actionIdentifier: "action.harmonize" },
+        pathOperation("union"),
+        {
+          title: translate("menubar.boolean"),
+          getItems: () => ["subtract", "intersect", "exclude"].map(pathOperation),
+        },
+        { actionIdentifier: "action.add-overlap" },
+        { actionIdentifier: "action.simplify-contour" },
+        { actionIdentifier: "action.realize-ribbon-contours" },
+        {
+          title: () =>
+            translatePlural(
+              "action.convert-contour-to-ribbon",
+              this.contextMenuState.convertibleContours?.length
+            ),
+          actionIdentifier: "action.convert-contour-to-ribbon",
+        },
+      ],
+    };
+  }
+
+  // Realize contours: keeps the outline as plain contours and only changes ribbon data (editRibbon would drop the orphaned outlines).
+  async doRealizeRibbonContours() {
+    const ribbonPointSelection = this.contextMenuState.ribbonPointSelection || [];
+    if (!ribbonPointSelection.length) {
+      return;
+    }
+    await this.editLayersAndRecordChanges((layerGlyphs) => {
+      const editLayerName = this.sceneSettings.editLayerName;
+      const referenceRibbonData = getRibbonData(
+        layerGlyphs[editLayerName] || Object.values(layerGlyphs)[0]
+      );
+      if (!referenceRibbonData) {
+        return;
+      }
+      const contourIds = new Set(
+        ribbonPointSelection.map((item) => parseRibbonPointKey(`${item}`).contourId)
+      );
+      const ordinals = [];
+      referenceRibbonData.contours.forEach((contour, index) => {
+        if (contourIds.has(contour.id)) {
+          ordinals.push(index);
+        }
+      });
+      if (!ordinals.length) {
+        return;
+      }
+      for (const layerGlyph of Object.values(layerGlyphs)) {
+        const original = getRibbonData(layerGlyph);
+        if (!original) {
+          continue;
+        }
+        const ribbonData = structuredClone(original);
+        const removeIds = new Set(
+          ordinals
+            .map((ordinal) => ribbonData.contours[ordinal]?.id)
+            .filter((id) => id !== undefined)
+        );
+        if (!removeIds.size) {
+          continue;
+        }
+        ribbonData.generated = (ribbonData.generated || []).filter(
+          (entry) => !removeIds.has(entry.ribbonContourId)
+        );
+        ribbonData.contours = ribbonData.contours.filter(
+          (contour) => !removeIds.has(contour.id)
+        );
+        if (!ribbonData.contours.length && !ribbonData.generated.length) {
+          clearRibbonData(layerGlyph);
+        } else {
+          setRibbonData(layerGlyph, ribbonData);
+        }
+      }
+      this.selection = new Set(
+        [...this.selection].filter((key) => !key.startsWith("ribbonPoint/"))
+      );
+      return translate("action.realize-ribbon-contours");
+    });
+  }
+
+  _ribbonWidthProfileOptions() {
+    const glyphName = this.getSelectedGlyphName();
+    const location =
+      this.sceneSettings?.fontLocationSourceMapped ||
+      this.sceneSettings?.fontLocationSource ||
+      {};
+    const glyphCase = getRibbonGlyphCase(glyphName);
+    const presets = resolveEffectiveSourceRibbonDefault(
+      this.fontController,
+      location,
+      RIBBON_SOURCE_DEFAULT_KEYS.WIDTH_PRESETS
+    );
+    return (Array.isArray(presets) ? presets : [])
+      .filter((preset) => preset?.case === glyphCase)
+      .map((preset, index) => ({
+        label: preset.name || `${index + 1}`,
+        value: Number(preset.width),
+      }))
+      .filter((option) => Number.isFinite(option.value));
+  }
+
+  async _runConvertToRibbonDialog(defaultWidth) {
+    const profiles = this._ribbonWidthProfileOptions();
+
+    const widthInput = html.input({
+      type: "number",
+      min: 0,
+      step: 1,
+      value: defaultWidth,
+      style: "width: 6em;",
+    });
+
+    const profileSelect = html.select(
       {
-        title: () =>
-          this.contextMenuState.joinContourSelection?.length === 2
-            ? translate("action.join-contours")
-            : translatePlural(
-                "action.close-contour",
-                this.contextMenuState.openContourSelection?.length
-              ),
-        actionIdentifier: "action.join-contours",
+        onchange: (event) => {
+          const chosen = profiles[Number(event.target.value)];
+          if (chosen) {
+            widthInput.value = Number(chosen.value);
+          }
+        },
       },
-      { actionIdentifier: "action.break-contour" },
-      { actionIdentifier: "action.reverse-contour" },
-      { actionIdentifier: "action.set-contour-start" },
-      {
-        title: translate("action.glyph.convert-curves"),
-        getItems: () => [
-          { actionIdentifier: "action.glyph.convert-curves-to-cubic" },
-          ...numQuadraticOffCurvePointsOptions.map((i) => ({
-            actionIdentifier: `action.glyph.convert-curves-to-quadratic-${i}`,
-          })),
-        ],
-      },
-      {
-        title: () =>
-          translatePlural(
-            "action.decompose-component",
-            this.contextMenuState.componentSelection?.length
-          ),
-        actionIdentifier: "action.decompose-component",
-      },
-      { actionIdentifier: "action.glyph.add-background-image" },
-      {
-        title: () =>
+      [
+        html.option({ value: "" }, [
+          translate("action.convert-contour-to-ribbon.width-profile.custom"),
+        ]),
+        ...profiles.map((profile, index) =>
+          html.option({ value: `${index}` }, [`${profile.label} (${profile.value})`])
+        ),
+      ]
+    );
+
+    const modeSelect = html.select({}, [
+      html.option({ value: "" }, [
+        translate("action.convert-contour-to-ribbon.mode.double"),
+      ]),
+      html.option({ value: "left" }, [
+        translate("action.convert-contour-to-ribbon.mode.left"),
+      ]),
+      html.option({ value: "right" }, [
+        translate("action.convert-contour-to-ribbon.mode.right"),
+      ]),
+    ]);
+
+    const content = html.div({ style: "display: grid; gap: 0.6em;" }, [
+      html.div({}, [
+        translate("action.convert-contour-to-ribbon.width-profile"),
+        " ",
+        profileSelect,
+      ]),
+      html.div({}, [
+        translate("action.convert-contour-to-ribbon.width"),
+        " ",
+        widthInput,
+      ]),
+      html.div({}, [
+        translate("action.convert-contour-to-ribbon.mode"),
+        " ",
+        modeSelect,
+      ]),
+    ]);
+
+    const dialogBox = await dialogSetup(
+      translate("action.convert-contour-to-ribbon.title"),
+      null,
+      [
+        { title: translate("dialog.cancel"), isCancelButton: true },
+        {
+          title: translate("dialog.okay"),
+          isDefaultButton: true,
+          resultValue: true,
+        },
+      ]
+    );
+    dialogBox.setContent(content);
+
+    if (!(await dialogBox.run())) {
+      return null;
+    }
+    const width = Number(widthInput.value);
+    if (!Number.isFinite(width) || width < 0) {
+      return null;
+    }
+    return { width, singleSided: modeSelect.value || null };
+  }
+
+  // Converts drawn contours to centerlines exactly as drawn (inverse of Realize). The drawn contour is consumed, so later generated contours shift down in the same change.
+  async doConvertContoursToRibbon() {
+    const contourIndices = [...(this.contextMenuState.convertibleContours || [])].sort(
+      (a, b) => b - a
+    );
+    if (!contourIndices.length) {
+      return;
+    }
+
+    const path = this.sceneModel.getSelectedPositionedGlyph()?.glyph?.instance?.path;
+    if (!path) {
+      return;
+    }
+    for (const contourIndex of contourIndices) {
+      const refusal = ribbonConversionRefusal(path.getUnpackedContour(contourIndex));
+      if (refusal) {
+        await message(
+          translate("action.convert-contour-to-ribbon.title"),
           translate(
-            this.sceneSettings.backgroundImagesAreLocked
-              ? "action.unlock-background-images"
-              : "action.lock-background-images"
-          ),
-        actionIdentifier: "action.lock-background-images",
-      },
-    ];
-    return contextMenuItems;
+            refusal === RIBBON_CONVERSION_REFUSALS.QUADRATIC
+              ? "action.convert-contour-to-ribbon.refused.quadratic"
+              : "action.convert-contour-to-ribbon.refused.empty"
+          )
+        );
+        return;
+      }
+    }
+
+    const glyphName = this.getSelectedGlyphName();
+    const location =
+      this.sceneSettings?.fontLocationSourceMapped ||
+      this.sceneSettings?.fontLocationSource ||
+      {};
+    const masterWidth = Number(
+      resolveEffectiveRibbonBaseWidth(
+        this.fontController,
+        location,
+        getRibbonGlyphCase(glyphName)
+      )
+    );
+    const answer = await this._runConvertToRibbonDialog(
+      Number.isFinite(masterWidth) && masterWidth > 0 ? masterWidth : 60
+    );
+    if (!answer) {
+      return;
+    }
+
+    await this.editLayersAndRecordChanges((layerGlyphs) => {
+      for (const layerGlyph of Object.values(layerGlyphs)) {
+        // Read all before deleting, highest index first.
+        const contours = contourIndices.map((contourIndex) =>
+          layerGlyph.path.getUnpackedContour(contourIndex)
+        );
+        for (const contourIndex of contourIndices) {
+          layerGlyph.path.deleteContour(contourIndex);
+          recordRibbonContourIndexShift(layerGlyph, contourIndex, -1);
+        }
+        applyRibbonEditInPlace(
+          layerGlyph,
+          (working) => {
+            // Lowest first, keeping the original order.
+            for (const contour of [...contours].reverse()) {
+              appendRibbonContourFromPathContour(working, contour, answer);
+            }
+          },
+          // Restructured: generated contours cannot update in place.
+          { createIfMissing: true, replaceContours: true }
+        );
+      }
+      this.selection = new Set();
+      return translatePlural("action.convert-contour-to-ribbon", contourIndices.length);
+    });
   }
 
   getSelectedGlyphName() {
@@ -1088,14 +1855,29 @@ export class SceneController {
   }
 
   async handleDrag(eventStream, initialEvent) {
-    if (this.selectedTool) {
+    if (!this.selectedTool) {
+      return;
+    }
+    this.dragCancelled = false;
+    this._inDrag = true;
+    const initialSelection = this.selection;
+    try {
       await this.selectedTool.handleDrag(eventStream, initialEvent);
+    } finally {
+      this._inDrag = false;
+    }
+    if (this.dragCancelled) {
+      this.selection = initialSelection;
     }
   }
 
   handleHover(event) {
     if (this.selectedTool) {
+      // A pass, so tools that ignore Tunni gizmos release a shown one (GizmoReveal).
+      const reveal = this.sceneModel.gizmoReveal;
+      reveal?.beginHoverPass();
       this.selectedTool.handleHover(event);
+      reveal?.endHoverPass();
     }
   }
 
@@ -1135,6 +1917,17 @@ export class SceneController {
     if (!lenientIsEqualSet(selection, this.selection)) {
       this.sceneModel.selection = selection || new Set();
       this.sceneModel.hoverSelection = new Set();
+    }
+  }
+
+  get hoveredGeneratedSegment() {
+    return this._hoveredGeneratedSegment;
+  }
+
+  set hoveredGeneratedSegment(segment) {
+    if (segment?.join() !== this._hoveredGeneratedSegment?.join()) {
+      this._hoveredGeneratedSegment = segment;
+      this._dispatchEvent("hoveredGeneratedSegmentChanged");
     }
   }
 
@@ -1194,6 +1987,12 @@ export class SceneController {
 
   getSceneBounds() {
     return this.sceneModel.getSceneBounds();
+  }
+
+  // Right-click during a drag reverts the edit with no undo step. `dragCancelled` stays set until the next drag so selection gestures can restore the selection.
+  cancelDrag() {
+    this.dragCancelled = true;
+    this.cancelEditing(DRAG_CANCELLED);
   }
 
   cancelEditing(reason) {
@@ -1350,6 +2149,10 @@ export class SceneController {
       this._dispatchEvent("glyphEditCannotEditReadOnly");
       return;
     }
+    // Cancelled before the edit began: nothing to make.
+    if (this._inDrag && this.dragCancelled) {
+      return;
+    }
     if (!glyphName) {
       glyphName = this.getSelectedGlyphName();
     }
@@ -1397,17 +2200,51 @@ export class SceneController {
       }
     };
     const initialSelection = this.selection;
-    // editContext.editBegin();
+
+    // Refresh markers' remembered positions before the edit, in the same undo record.
+    const markerChanges = doInstance ? null : recordMarkerAnchorRefresh(editSubject);
+
+    // Bulbs are built as their reference during the edit; direct edits to bulb points use the fitted entry they grabbed.
+    const previewBulbs = ![...this.selection].some((item) => item.includes("/bulb-"));
+    setBulbReferencePreview(previewBulbs);
     let result;
+    let fitChanges;
     try {
       result = await editFunc(sendIncrementalChange, editSubject);
+      if (setBulbReferencePreview(false)) {
+        fitChanges = recordChanges(editSubject, (subject) => {
+          const layers = doInstance
+            ? [subject]
+            : Object.values(subject.layers || {}).map((layer) => layer.glyph);
+          for (const layer of layers) {
+            const data = getRibbonData(layer);
+            if (
+              data?.generated?.some((entry) =>
+                entry.pointMap?.some((point) => point?.bulbPreview)
+              )
+            ) {
+              applyRibbonEditInPlace(layer, () => {}, { replaceContours: true });
+            }
+          }
+        });
+      }
     } catch (error) {
       this.selection = initialSelection;
       editContext.editCancel();
       throw error;
+    } finally {
+      setBulbReferencePreview(false);
     }
 
-    let { changes, undoLabel, broadcast } = result || {};
+    let { changes, undoLabel, broadcast, undoInfo: editUndoInfo } = result || {};
+    if (fitChanges?.hasChange) {
+      changes = changes ? changes.concat(fitChanges) : fitChanges;
+    }
+    // Edits may store state (selection, grid-snap flag) in the undo record; undo/redo returns it via sceneSettings.lastUndoRedoInfo.
+
+    if (markerChanges?.hasChange) {
+      changes = markerChanges.concat(changes);
+    }
 
     if (addSourceChanges) {
       changes = addSourceChanges.concat(changes);
@@ -1415,6 +2252,7 @@ export class SceneController {
 
     if (changes && changes.hasChange) {
       const undoInfo = {
+        ...editUndoInfo,
         label: undoLabel,
         undoSelection: initialSelection,
         redoSelection: this.selection,
@@ -1422,6 +2260,7 @@ export class SceneController {
         glyphLocation: this.sceneSettings.glyphLocation,
         editingLayers: this.sceneSettings.editingLayers,
         editLayerName: this.sceneSettings.editLayerName,
+        gridSnapEnabled: this.sceneSettings.gridSnapEnabled,
       };
       if (!this._cancelGlyphEditing) {
         editContext.editFinal(
@@ -1434,6 +2273,10 @@ export class SceneController {
         applyChange(editSubject, changes.rollbackChange);
         await editContext.editIncremental(changes.rollbackChange, false);
         editContext.editCancel();
+        if (this._cancelGlyphEditing === DRAG_CANCELLED) {
+          this.selection = initialSelection;
+          return;
+        }
         message(
           translate("message.glyph-could-not-be-saved"),
           `${translate("message.edit-has-been-reverted")}\n\n${
@@ -1520,15 +2363,37 @@ export class SceneController {
         this.sceneSettings.glyphLocation = { ...undoInfo.glyphLocation };
         this.sceneSettings.editingLayers = undoInfo.editingLayers;
         this.sceneSettings.editLayerName = undoInfo.editLayerName;
+        if (undoInfo.gridSnapEnabled !== undefined) {
+          this.sceneSettings.gridSnapEnabled = undoInfo.gridSnapEnabled;
+        }
       }
+      this.sceneSettings.lastUndoRedoInfo = { ...undoInfo, isRedo };
       await this.sceneModel.updateScene();
       this.canvasController.requestUpdate();
     }
     return undoInfo !== undefined;
   }
 
+  // Ribbons flip their generator flag; path contours reverse their points.
   async doReverseSelectedContours() {
-    const { point: pointSelection } = parseSelection(this.selection);
+    const {
+      point: pointSelection,
+      ribbonPoint,
+      ribbonEdgePoint,
+    } = parseSelection(this.selection);
+    const ribbonContourIds = [
+      ...new Set(
+        [...(ribbonPoint || []), ...(ribbonEdgePoint || [])]
+          .map((item) => Number(`${item}`.split("/")[0]))
+          .filter((contourId) => Number.isInteger(contourId))
+      ),
+    ];
+    if (ribbonContourIds.length) {
+      await this.doReverseSelectedRibbonContours(ribbonContourIds);
+    }
+    if (!pointSelection?.length) {
+      return;
+    }
     await this.editLayersAndRecordChanges((layerGlyphs) => {
       let selection;
       for (const layerGlyph of Object.values(layerGlyphs)) {
@@ -1544,13 +2409,173 @@ export class SceneController {
             contour.points.splice(0, 0, lastPoint);
           }
           const packedContour = packContour(contour);
+          // Net-zero contour count: no ribbon bookkeeping.
           layerGlyph.path.deleteContour(contourIndex);
           layerGlyph.path.insertContour(contourIndex, packedContour);
         }
+        // The outline stays put, so markers need no update.
       }
       this.selection = selection;
       return translate("action.reverse-contour");
     });
+  }
+
+  // Simplify as one undoable change across all editing layers, writing only runs every master accepts. Generated contours are never offered.
+  simplifyLayers(layerGlyphs) {
+    const layers = Object.values(layerGlyphs);
+    if (applicationSettingsController.model.simplifyMastersTogether !== false) {
+      return layers;
+    }
+    const editLayer = layerGlyphs[this.sceneSettings.editLayerName] || layers[0];
+    return editLayer ? [editLayer] : [];
+  }
+
+  // "No selection: whole glyph": with nothing selected, path operations act on every on-curve.
+  wholeGlyphApplies() {
+    return (
+      !!applicationSettingsController.model.pathOperationsWholeGlyphWithoutSelection &&
+      !this.selection.size &&
+      !!this.sceneSettings.selectedGlyph?.isEditing
+    );
+  }
+
+  // The glyph's own on-curves, or its ribbon's if it has none; never mixed.
+  wholeGlyphSelection() {
+    const positionedGlyph = this.sceneModel.getSelectedPositionedGlyph();
+    if (!positionedGlyph) {
+      return new Set();
+    }
+    const generated = this.sceneModel._getGeneratedPointIndices(positionedGlyph);
+    const points = [];
+    for (const [index, type] of enumerate(positionedGlyph.glyph.path.pointTypes)) {
+      if (
+        !generated?.has(index) &&
+        (type & VarPackedPath.POINT_TYPE_MASK) === VarPackedPath.ON_CURVE
+      ) {
+        points.push(`point/${index}`);
+      }
+    }
+    if (points.length) {
+      return new Set(points);
+    }
+    const ribbonData = this.sceneModel._getEditLayerRibbonData(positionedGlyph);
+    const keys = [];
+    for (const contour of ribbonData?.contours || []) {
+      for (const point of contour.points || []) {
+        if (!point.type) {
+          keys.push(makeRibbonPointKey(contour.id, point.id));
+        }
+      }
+    }
+    return new Set(keys);
+  }
+
+  async withWholeGlyphIfUnselected(operation) {
+    if (!this.wholeGlyphApplies()) {
+      return await operation();
+    }
+    const selection = this.wholeGlyphSelection();
+    if (!selection.size) {
+      return;
+    }
+    this.selection = selection;
+    this.updateContextMenuState(null);
+    try {
+      return await operation();
+    } finally {
+      this.selection = new Set();
+    }
+  }
+
+  async doSimplifySelectedContours() {
+    if (this.wholeGlyphApplies()) {
+      return await this.withWholeGlyphIfUnselected(() =>
+        this.doSimplifySelectedContours()
+      );
+    }
+    // Ribbon selections simplify their centerline through the ribbon path; never mixed with path points.
+    const ribbonContourIds = this.contextMenuState.ribbonContourIds || [];
+    if (ribbonContourIds.length) {
+      const changed = await simplifyPanelRibbonContours(
+        this,
+        ribbonContourIds,
+        simplifyCenterlines,
+        translate("action.simplify-contour")
+      );
+      if (changed) {
+        this.selection = new Set();
+      }
+      return;
+    }
+
+    const contourIndices = [...(this.contextMenuState.simplifiableContours || [])].sort(
+      (a, b) => a - b
+    );
+    if (!contourIndices.length) {
+      return;
+    }
+
+    await this.editLayersAndRecordChanges((layerGlyphs) => {
+      const layers = this.simplifyLayers(layerGlyphs);
+      const rewritten = [];
+      const simplifiedContours = new Map();
+      for (const contourIndex of contourIndices) {
+        const perMaster = layers.map((layerGlyph) =>
+          layerGlyph.path.getUnpackedContour(contourIndex)
+        );
+        const simplified = simplifyWithLeastDeviation(perMaster);
+        if (!simplified) {
+          continue;
+        }
+        const { results } = simplified;
+        for (const [layerIndex, layerGlyph] of layers.entries()) {
+          layerGlyph.path.deleteContour(contourIndex);
+          layerGlyph.path.insertContour(contourIndex, packContour(results[layerIndex]));
+        }
+        rewritten.push(contourIndex);
+        simplifiedContours.set(contourIndex, { perMaster, ...simplified });
+      }
+      if (!rewritten.length) {
+        return undefined;
+      }
+      // Balance the fitted handles, keeping each segment only within tolerance (else Simplify's handles), for the contours this run rewrote.
+      for (const [layerIndex, layerGlyph] of layers.entries()) {
+        balancePathInPlace(
+          layerGlyph.path,
+          pointIndicesOfContours(layerGlyph.path, rewritten)
+        );
+        for (const [
+          contourIndex,
+          { perMaster, results, tolerance },
+        ] of simplifiedContours) {
+          const balanced = layerGlyph.path.getUnpackedContour(contourIndex);
+          const kept = keepBalancedWithinTolerance(
+            perMaster[layerIndex],
+            results[layerIndex],
+            balanced,
+            tolerance
+          );
+          layerGlyph.path.deleteContour(contourIndex);
+          layerGlyph.path.insertContour(contourIndex, packContour(kept));
+        }
+      }
+      this.selection = new Set(
+        rewritten.map(
+          (contourIndex) =>
+            `point/${layers[0].path.getAbsolutePointIndex(contourIndex, 0)}`
+        )
+      );
+      return translate("action.simplify-contour");
+    });
+  }
+
+  // Ribbon reverse flips the generator flag: winding flips, the centerline stays.
+  async doReverseSelectedRibbonContours(ribbonContourIds) {
+    await togglePanelContourReversed(
+      this,
+      ribbonContourIds.map((contourId) => ({ contourId })),
+      translate("action.reverse-contour")
+    );
   }
 
   async doSetStartPoint() {
@@ -1599,6 +2624,10 @@ export class SceneController {
     const [pointIndex1, pointIndex2] = this.contextMenuState.joinContourSelection;
     await this.editLayersAndRecordChanges((layerGlyphs) => {
       for (const layerGlyph of Object.values(layerGlyphs)) {
+        // joinContours removes the higher-indexed contour; compute it first so only later generated contours shift.
+        const [removedContourIndex] = layerGlyph.path.getContourAndPointIndex(
+          Math.max(pointIndex1, pointIndex2)
+        );
         const selectionPointIndices = joinContours(
           layerGlyph.path,
           pointIndex1,
@@ -1608,6 +2637,7 @@ export class SceneController {
         for (const pointIndex of selectionPointIndices) {
           newSelection.add(`point/${pointIndex}`);
         }
+        recordRibbonContourIndexShift(layerGlyph, removedContourIndex, -1);
       }
       this.selection = newSelection;
       return translate("action.join-contours");
@@ -1629,12 +2659,60 @@ export class SceneController {
     });
   }
 
+  // Ribbon join: two open ends become one contour; the outline regenerates.
+  async doJoinSelectedRibbonContours() {
+    const [firstEnd, secondEnd] = this.contextMenuState.ribbonJoinSelection;
+    await joinPanelRibbonContours(
+      this,
+      firstEnd,
+      secondEnd,
+      translate("action.join-contours")
+    );
+    this.selection = new Set();
+  }
+
+  // Ribbon close: joins its own ends without adding or moving points.
+  async doCloseSelectedRibbonContours() {
+    await closePanelRibbonContours(
+      this,
+      this.contextMenuState.ribbonCloseSelection,
+      translatePlural("action.close-contour", 1)
+    );
+    this.selection = new Set();
+  }
+
+  // Ribbon break: cuts at the selected point (closed contours open, open ones split).
+  async doBreakSelectedRibbonContours(ribbonPointSelection) {
+    const pointAddresses = ribbonPointSelection
+      .map((item) => parseRibbonPointKey(`${item}`))
+      .filter((address) => address);
+    if (!pointAddresses.length) {
+      return;
+    }
+    await splitPanelRibbonContours(
+      this,
+      pointAddresses,
+      translatePlural("action.break-contour", pointAddresses.length)
+    );
+    this.selection = new Set();
+  }
+
   async doBreakSelectedContours() {
+    const ribbonPointSelection = this.contextMenuState.ribbonPointSelection || [];
+    if (ribbonPointSelection.length) {
+      await this.doBreakSelectedRibbonContours(ribbonPointSelection);
+      return;
+    }
     const { point: pointIndices } = parseSelection(this.selection);
     await this.editLayersAndRecordChanges((layerGlyphs) => {
       let numSplits;
       for (const layerGlyph of Object.values(layerGlyphs)) {
+        // Splitting shifts generated indices; dry-run on a marked copy.
+        const remap = computeGeneratedContourRemap(layerGlyph, (scratchPath) =>
+          splitPathAtPointIndices(scratchPath, pointIndices)
+        );
         numSplits = splitPathAtPointIndices(layerGlyph.path, pointIndices);
+        applyGeneratedContourRemap(layerGlyph, remap);
       }
       this.selection = new Set();
       return translatePlural("action.break-contour", numSplits);
@@ -1674,35 +2752,229 @@ export class SceneController {
       );
     }
 
-    await this.editLayersAndRecordChanges((layerGlyphs) => {
-      for (const [layerName, layerGlyph] of Object.entries(layerGlyphs)) {
-        const decomposeInfo = decomposed[layerName];
-        const path = layerGlyph.path;
-        const components = layerGlyph.components;
-        const anchors = layerGlyph.anchors;
+    await this.editGlyphAndRecordChanges(
+      (glyph) => {
+        const layerGlyphs = this.getEditingLayerFromGlyphLayers(glyph.layers);
+        // Decompose appends and removes components, so attachments follow in the same change.
+        const componentCountBefore = componentCountOf(glyph);
+        const appendedCount = Object.values(decomposed)[0]?.components.length || 0;
+        for (const [layerName, layerGlyph] of Object.entries(layerGlyphs)) {
+          const decomposeInfo = decomposed[layerName];
+          const path = layerGlyph.path;
+          const components = layerGlyph.components;
+          const anchors = layerGlyph.anchors;
 
-        for (const contour of decomposeInfo.path.iterContours()) {
-          // Hm, rounding should be optional
-          // contour.coordinates = contour.coordinates.map(c => Math.round(c));
-          path.appendContour(contour);
+          for (const contour of decomposeInfo.path.iterContours()) {
+            path.appendContour(contour);
+          }
+          components.push(...decomposeInfo.components);
+          for (const anchor of decomposeInfo.anchors) {
+            const exists = anchors.some((a) => a.name === anchor.name);
+            if (!exists) {
+              anchors.push(anchor);
+            }
+          }
+
+          for (const componentIndex of reversed(componentSelection)) {
+            components.splice(componentIndex, 1);
+          }
         }
-        components.push(...decomposeInfo.components);
-        for (const anchor of decomposeInfo.anchors) {
-          // preserve existing anchors
-          const exists = anchors.some((a) => a.name === anchor.name);
-          if (!exists) {
-            anchors.push(anchor);
+        recordComponentInsert(
+          glyph,
+          componentCountBefore,
+          appendedCount,
+          componentCountBefore
+        );
+        recordComponentDelete(
+          glyph,
+          componentSelection || [],
+          componentCountBefore + appendedCount
+        );
+        this.selection = new Set();
+        return translatePlural(
+          "action.decompose-component",
+          componentSelection?.length
+        );
+      },
+      undefined,
+      true
+    );
+  }
+
+  async doAddOverlap() {
+    const { point: pointSelection } = parseSelection(this.selection);
+    await this.editLayersAndRecordChanges((layerGlyphs) => {
+      for (const layerGlyph of Object.values(layerGlyphs)) {
+        const path = layerGlyph.path;
+        if (!path || typeof path !== "object") {
+          console.warn("Invalid path object for addOverlap, skipping - not an object");
+          continue;
+        }
+        if (!(path instanceof VarPackedPath)) {
+          console.warn(
+            "Invalid path object for addOverlap, skipping - not a VarPackedPath instance"
+          );
+          continue;
+        }
+
+        const requiredMethods = [
+          "copy",
+          "getPoint",
+          "getAbsolutePointIndex",
+          "getNumPointsOfContour",
+          "setPointPosition",
+          "insertPoint",
+        ];
+        let hasAllMethods = true;
+        for (const method of requiredMethods) {
+          if (typeof path[method] !== "function") {
+            console.warn(
+              `Invalid path object for addOverlap, skipping - missing method: ${method}`
+            );
+            hasAllMethods = false;
+            break;
           }
         }
 
-        // Next, delete the components we decomposed
-        for (const componentIndex of reversed(componentSelection)) {
-          components.splice(componentIndex, 1);
+        if (typeof path.getPoint !== "function") {
+          console.warn(
+            "Invalid path object for addOverlap, skipping - missing getPoint method"
+          );
+          continue;
+        }
+
+        if (!hasAllMethods) {
+          continue;
+        }
+
+        if (typeof path.numContours === "undefined") {
+          console.warn(
+            "Invalid path object for addOverlap, skipping - missing numContours property"
+          );
+          continue;
+        }
+
+        try {
+          const newPath = addOverlapToPath(path, pointSelection);
+          layerGlyph.path = newPath;
+        } catch (error) {
+          console.warn("Error while adding overlap:", error);
+          console.warn("Error stack:", error.stack);
         }
       }
       this.selection = new Set();
-      return translatePlural("action.decompose-component", componentSelection?.length);
+      return translate("action.add-overlap");
     });
+  }
+
+  // G2-harmonizes the joints implied by the selection (empty: whole layer). Returns layer name -> reports; records nothing when nothing applies.
+  async doHarmonize(options = {}) {
+    if (this.wholeGlyphApplies()) {
+      return await this.withWholeGlyphIfUnselected(() => this.doHarmonize(options));
+    }
+    const {
+      useG3 = applicationSettingsController.model.harmonizeG3,
+      preserveCurvature = applicationSettingsController.model
+        .harmonizePreserveCurvature,
+      moveOnCurve = applicationSettingsController.model.harmonizeMoveOnCurve,
+      equalizeHandles = applicationSettingsController.model.harmonizeEqualize,
+      applyToOtherSources = applicationSettingsController.model.harmonizeOtherSources,
+    } = options;
+
+    const continuity = useG3 ? "G3" : "G2";
+
+    const reports = new Map();
+
+    const ribbonPointSelection = parseSelection(this.selection).ribbonPoint || [];
+    if (ribbonPointSelection.length) {
+      return await harmonizePanelRibbonPoints(
+        this,
+        ribbonPointSelection
+          .map((item) => parseRibbonPointKey(`${item}`))
+          .filter((address) => address),
+        {
+          continuity,
+          preserveCurvature,
+          moveOnCurve,
+          equalizeHandles,
+        },
+        translate("action.harmonize")
+      );
+    }
+
+    const path = this.sceneModel.getSelectedPositionedGlyph()?.glyph?.path;
+    if (!path) {
+      return reports;
+    }
+
+    // Structure is shared, so candidates come from the visible layer.
+    const { point: pointSelection } = parseSelection(this.selection);
+    const candidates = expandToJoints(path, pointSelection);
+
+    const refused = [];
+    const pointIndices = [];
+    for (const pointIndex of candidates) {
+      const contourIndex = path.getContourIndex(pointIndex);
+      if (this.sceneModel.isGeneratedPathContour(contourIndex)) {
+        // Generated geometry is regenerated on every edit.
+        refused.push({
+          pointIndex,
+          contourIndex,
+          status: "skipped",
+          reason: "generated-contour",
+          iterations: 0,
+        });
+      } else {
+        pointIndices.push(pointIndex);
+      }
+    }
+
+    if (!pointIndices.length) {
+      if (refused.length) {
+        reports.set(this.sceneSettings.editLayerName, refused);
+      }
+      return reports;
+    }
+
+    await this.editLayersAndRecordChanges((layerGlyphs) => {
+      const editLayerName = this.sceneSettings.editLayerName;
+      const targets = applyToOtherSources
+        ? Object.entries(layerGlyphs)
+        : [
+            [
+              editLayerName,
+              layerGlyphs[editLayerName] || Object.values(layerGlyphs)[0],
+            ],
+          ];
+
+      for (const [layerName, layerGlyph] of targets) {
+        if (!layerGlyph) {
+          continue;
+        }
+        // Per layer (different handles, different targets); writes moved points individually, never a whole VarPackedPath.
+        const path = layerGlyph.path;
+        const working = path.copy();
+        const report = harmonizePathInPlace(working, pointIndices, {
+          continuity,
+          preserveCurvature,
+          moveOnCurve,
+          equalizeHandles,
+          roundCoordinates: true,
+        });
+        for (let index = 0; index < path.numPoints; index++) {
+          const [x, y] = path.getPointPosition(index);
+          const [newX, newY] = working.getPointPosition(index);
+          if (newX !== x || newY !== y) {
+            path.setPointPosition(index, newX, newY);
+          }
+        }
+        reports.set(layerName, [...report, ...refused]);
+      }
+
+      return translate("action.harmonize");
+    });
+
+    return reports;
   }
 
   getPathConnectDetector(path) {
@@ -1813,13 +3085,14 @@ const persistentSceneSettings = [
   { key: "selection", waitKeyBefore: "positionedLines" },
   { key: "projectGlyphSetSelection" },
   { key: "myGlyphSetSelection" },
+  { key: "createdGlyphsOnly" },
 ];
 
 export const persistentSceneSettingsKeys = persistentSceneSettings.map(
   ({ key }) => key
 );
 
-function getSceneSettingsDefaults() {
+export function getSceneSettingsDefaults() {
   return {
     text: "",
     align: "center",
@@ -1863,6 +3136,7 @@ function getSceneSettingsDefaults() {
     myGlyphSets: {},
     projectGlyphSetSelection: [],
     myGlyphSetSelection: [],
+    createdGlyphsOnly: false,
     combinedGlyphMap: {},
     combinedCharacterMap: {},
   };
@@ -1899,6 +3173,27 @@ function reversePointSelection(path, pointSelection) {
   }
   newSelection.sort((a, b) => (a > b) - (a < b));
   return new Set(newSelection);
+}
+
+function getSelectedRibbonOpenEnds(ribbonData, ribbonPointSelection) {
+  const ends = [];
+  for (const key of ribbonPointSelection || []) {
+    const address = parseRibbonPointKey(`${key}`);
+    if (!address) {
+      continue;
+    }
+    const contour = getRibbonContour(ribbonData, address.contourId);
+    const endpoints = ribbonContourEndpointIndices(contour);
+    if (!endpoints) {
+      continue;
+    }
+    const pointId = contour.points[endpoints.first].id;
+    const lastId = contour.points[endpoints.last].id;
+    if (address.pointId === pointId || address.pointId === lastId) {
+      ends.push({ contourId: contour.id, pointId: address.pointId });
+    }
+  }
+  return ends;
 }
 
 function getSelectedJoinContoursPointIndices(path, pointSelection) {
@@ -2084,6 +3379,7 @@ export function joinContours(path, firstPointIndex, secondPointIndex) {
     isClosed: false,
   };
 
+  // Net -1 contour; the caller shifts generated indices (recordRibbonContourIndexShift).
   path.deleteContour(firstContourIndex);
   path.insertUnpackedContour(firstContourIndex, newContour);
   path.deleteContour(secondContourIndex);

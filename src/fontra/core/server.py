@@ -3,6 +3,7 @@ from __future__ import annotations
 import errno
 import json
 import logging
+import re
 import socket
 import sys
 import traceback
@@ -296,6 +297,8 @@ class FontraServer:
         contentType = mimeTypes.get(resourceName.rsplit(".")[-1], "")
         response = web.Response(body=data, content_type=contentType)
         response.last_modified = self.startupTime
+        if CONTENT_HASHED_NAME.search(resourceName):
+            response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
         return response
 
     async def notFoundHandler(self, request: web.Request) -> web.Response:
@@ -304,6 +307,11 @@ class FontraServer:
     async def rootDocumentHandler(self, request: web.Request) -> web.Response:
         response = await self.projectManager.rootDocumentHandler(request)
         return response
+
+
+# Content-hashed bundle files never change, so the browser may cache them (and their compiled code)
+# across starts.
+CONTENT_HASHED_NAME = re.compile(r"(^|\.)[0-9a-f]{8,}(\.chunk|\.module)?\.(js|css|wasm)$")
 
 
 def getPackageResourcePath(packageName: str) -> Traversable:

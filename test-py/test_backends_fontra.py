@@ -387,3 +387,46 @@ async def test_readWriteConditionalSubstitutions(writableFontraFont):
     reopenedFont = getFileSystemBackend(writableFontraFont.path)
     reopenedSubstitutions = await reopenedFont.getConditionalSubstitutions()
     assert reopenedSubstitutions == modfiedExpected
+
+
+async def test_desktop_flush_includes_backend_buffer(writableFontraFont):
+    handler = FontHandler(
+        backend=writableFontraFont,
+        projectIdentifier="buffer-test",
+        metaInfoProvider=FileSystemProjectManager(),
+    )
+    await handler.startTasks()
+    try:
+        await writableFontraFont.putUnitsPerEm(1432)
+        assert (await handler.flushChanges())["ok"] is True
+        fresh = getFileSystemBackend(writableFontraFont.path)
+        try:
+            assert await fresh.getUnitsPerEm() == 1432
+        finally:
+            await fresh.aclose()
+    finally:
+        await handler.aclose()
+
+
+async def test_desktop_flush_surfaces_a_repeated_backend_buffer_failure(
+    writableFontraFont,
+):
+    handler = FontHandler(
+        backend=writableFontraFont,
+        projectIdentifier="buffer-failure-test",
+        metaInfoProvider=FileSystemProjectManager(),
+    )
+    await handler.startTasks()
+    try:
+
+        def failingWrite():
+            raise OSError("disk is full")
+
+        writableFontraFont._scheduler.schedule(failingWrite)
+        with pytest.raises(OSError):
+            await handler.flushChanges()
+        with pytest.raises(OSError):
+            await handler.flushChanges()
+    finally:
+        writableFontraFont._scheduler.scheduledCallables.clear()
+        await handler.aclose()

@@ -5,8 +5,8 @@ export function characterLinesFromString(
   string,
   characterMap,
   glyphMap,
-  fallbackCharacterMap,
-  fallbackGlyphMap,
+  fallbackCharacterMap = {},
+  fallbackGlyphMap = {},
   substituteGlyphName
 ) {
   const characterLines = [];
@@ -105,6 +105,26 @@ function characterLineFromSingleLineString(
   }
 
   return characterInfo;
+}
+
+// Blocks split at blank lines; a block's first # line names it, the rest is its text. Returns [{name, text}].
+export function parsePhrasePresets(string) {
+  const presets = [];
+  const blocks = string.split(/\r?\n\s*\r?\n/).map((block) => block.trim());
+  for (const block of blocks) {
+    if (!block) {
+      continue;
+    }
+    const lines = block.split(/\r?\n/);
+    const nameLine = lines[0];
+    if (!nameLine.startsWith("#")) {
+      continue;
+    }
+    const name = nameLine.slice(1).replace(/^ /, "");
+    const text = lines.slice(1).join("\n");
+    presets.push({ name, text });
+  }
+  return presets;
 }
 
 export function stringFromCharacterLines(characterLines) {

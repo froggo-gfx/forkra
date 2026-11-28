@@ -4,6 +4,7 @@ import { scheduleCalls } from "@fontra/core/utils.js";
 import {
   isLocationAtDefault,
   mapAxesFromUserSpaceToSourceSpace,
+  mapBackward,
 } from "@fontra/core/var-model.js";
 import { showMenu } from "@fontra/web-components/menu-panel.js";
 import {
@@ -20,7 +21,9 @@ export function makeFontAxisAccordionItems(
   fontController,
   settingsController,
   accordion,
-  sliderChangeHook
+  sliderChangeHook,
+  // Extra source-space locations to slot: the edited glyph's sources, which need not sit on a font source.
+  extraSourceLocations = () => []
 ) {
   const settings = settingsController.model;
 
@@ -30,7 +33,7 @@ export function makeFontAxisAccordionItems(
     open: true,
     content: html.createDomElement(
       "designspace-location",
-      { id: "font-axes-ds-location", style: "height: 100%;" },
+      { id: "font-axes-ds-location", style: "height: 100%;", look: "slot" },
       []
     ),
     auxiliaryHeaderElement: groupAccordionHeaderButtons([
@@ -44,13 +47,13 @@ export function makeFontAxisAccordionItems(
       }),
       makeAccordionHeaderButton({
         icon: "tool",
-        tooltip: translate("sidebar.designspace-navigation.font-axes.edit"),
+        tooltip: translate("sidebar.designspace-navigation.font-axes.edit.tooltip"),
         onclick: (event) => editFontAxes(projectIdentifier),
       }),
       makeAccordionHeaderButton({
         icon: "refresh",
         id: "reset-font-axes-button",
-        tooltip: translate("sidebar.designspace-navigation.font-axes.reset"),
+        tooltip: translate("sidebar.designspace-navigation.font-axes.reset.tooltip"),
         onclick: (event) => resetAxes(fontController.axes.axes, settings, false),
       }),
     ]),
@@ -62,7 +65,7 @@ export function makeFontAxisAccordionItems(
     open: false,
     content: html.createDomElement(
       "designspace-location",
-      { id: "hidden-font-axes-ds-location", style: "height: 100%;" },
+      { id: "hidden-font-axes-ds-location", style: "height: 100%;", look: "slot" },
       []
     ),
     auxiliaryHeaderElement: groupAccordionHeaderButtons([
@@ -76,13 +79,13 @@ export function makeFontAxisAccordionItems(
       }),
       makeAccordionHeaderButton({
         icon: "tool",
-        tooltip: translate("sidebar.designspace-navigation.font-axes.edit"),
+        tooltip: translate("sidebar.designspace-navigation.font-axes.edit.tooltip"),
         onclick: (event) => editFontAxes(projectIdentifier),
       }),
       makeAccordionHeaderButton({
         icon: "refresh",
         id: "reset-hidden-font-axes-button",
-        tooltip: translate("sidebar.designspace-navigation.font-axes.reset"),
+        tooltip: translate("sidebar.designspace-navigation.font-axes.reset.tooltip"),
         onclick: (event) => resetAxes(fontController.axes.axes, settings, true),
       }),
     ]),
@@ -97,7 +100,8 @@ export function makeFontAxisAccordionItems(
         settingsController,
         accordion,
         sliderChangeHook,
-        false
+        false,
+        extraSourceLocations
       );
 
       updateHiddenFontAxes = setupFontAxisSliders(
@@ -105,7 +109,8 @@ export function makeFontAxisAccordionItems(
         settingsController,
         accordion,
         sliderChangeHook,
-        true
+        true,
+        extraSourceLocations
       );
     }
 
@@ -132,7 +137,8 @@ function setupFontAxisSliders(
   settingsController,
   accordion,
   sliderChangeHook,
-  forHiddenAxes = false
+  forHiddenAxes = false,
+  extraSourceLocations = () => []
 ) {
   const settings = settingsController.model;
   const locationElement = accordion.querySelector(
@@ -161,6 +167,31 @@ function setupFontAxisSliders(
   const update = () => {
     axes = filteredAxes();
     axesSourceSpace = mapAxesFromUserSpaceToSourceSpace(axes);
+    // Slots sit at font sources, in slider coordinates. Missing axes take the default.
+    const sourceSpaceDefaults = Object.fromEntries(
+      axesSourceSpace.map((axis) => [axis.name, axis.defaultValue])
+    );
+    const sourceLocations = [
+      ...Object.values(fontController.sources || {}).map((source) => source.location),
+      ...extraSourceLocations(),
+    ].map((sparse) => {
+      const location = { ...sourceSpaceDefaults, ...sparse };
+      return settings.fontAxesUseSourceCoordinates
+        ? location
+        : mapBackward(location, axes);
+    });
+    locationElement.axisStops = Object.fromEntries(
+      axes.map((axis) => [
+        axis.name,
+        [
+          ...new Set(
+            sourceLocations
+              .map((location) => location[axis.name])
+              .filter((value) => value != null)
+          ),
+        ],
+      ])
+    );
     locationElement.axes = settings.fontAxesUseSourceCoordinates
       ? axesSourceSpace
       : axes;

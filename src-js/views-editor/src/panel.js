@@ -41,6 +41,19 @@ export default class Panel extends SimpleElement {
     this.shadowRoot.appendChild(this.contentElement);
   }
 
+  // Lazy panels (addLazySidebarPanel) name themselves on the class so the tab exists first.
+  get identifier() {
+    return this.constructor.identifier;
+  }
+
+  get iconPath() {
+    return this.constructor.iconPath;
+  }
+
+  get tabLabel() {
+    return this.constructor.tabLabel;
+  }
+
   getContentElement() {}
 
   async toggle(on, focus) {}

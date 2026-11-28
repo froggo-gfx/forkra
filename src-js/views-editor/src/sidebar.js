@@ -1,5 +1,6 @@
+import { setDesktopPreference } from "@fontra/core/desktop-settings.js";
 import * as html from "@fontra/core/html-utils.js";
-import { translate } from "@fontra/core/localization.js";
+import { attachScrollbars } from "@fontra/web-components/scrollbars.js";
 import { clamp, hyphenatedToLabel } from "@fontra/core/utils.ts";
 
 export const MIN_SIDEBAR_WIDTH = 200;
@@ -12,6 +13,7 @@ export class Sidebar {
     this.panelIdentifiers = [];
   }
 
+  // May be a panel class: the tab is made now, the panel when built.
   addPanel(panelElement) {
     if (!this.container) {
       throw new Error("Sidebar needs to be attached to a container element.");
@@ -23,30 +25,43 @@ export class Sidebar {
       `.sidebar-container.${this.identifier}`
     );
 
-    const panelContent = html.div(
-      {
-        "class": "sidebar-content",
-        "data-sidebarName": panelElement.identifier,
-      },
-      [panelElement]
-    );
+    const panelContent = html.div({
+      "class": "sidebar-content",
+      "data-sidebarName": panelElement.identifier,
+    });
 
     sidebarContainer.append(panelContent);
+    if (panelElement instanceof HTMLElement) {
+      this.fillPanel(panelElement);
+    }
 
-    const tabOverlayContainer = this.container.querySelector(
-      `.tab-overlay-container.${this.identifier}`
+    const tabs = this.container.querySelector(
+      `.tab-pane.${this.identifier} > .tab-pane-tabs`
     );
 
-    tabOverlayContainer.appendChild(
+    tabs.appendChild(
       html.div(
         {
-          "class": "sidebar-tab",
+          "class": "tab-pane-tab",
           "data-sidebarName": panelElement.identifier,
-          "title": translate("sidebar." + panelElement.identifier),
         },
-        [html.createDomElement("inline-svg", { src: panelElement.iconPath })]
+        [
+          html.createDomElement("inline-svg", { src: panelElement.iconPath }),
+          html.div({ class: "tab-pane-tab-label" }, [panelElement.tabLabel]),
+        ]
       )
     );
+  }
+
+  fillPanel(panelElement) {
+    this.container
+      .querySelector(`.sidebar-content[data-sidebar-name="${panelElement.identifier}"]`)
+      .append(panelElement);
+
+    for (const column of panelElement.shadowRoot?.querySelectorAll(".card-column") ||
+      []) {
+      attachScrollbars(column, { reveal: "hover" });
+    }
   }
 
   toggle(tabName) {
@@ -54,7 +69,7 @@ export class Sidebar {
     let toggledTab;
     for (const panelIdentifier of this.panelIdentifiers) {
       const tabElement = document.querySelector(
-        `.sidebar-tab[data-sidebar-name="${panelIdentifier}"]`
+        `.tab-pane-tab[data-sidebar-name="${panelIdentifier}"]`
       );
       const contentElement = document.querySelector(
         `.sidebar-content[data-sidebar-name="${panelIdentifier}"]`
@@ -64,21 +79,14 @@ export class Sidebar {
         const isSelected = tabElement.classList.contains("selected");
         tabElement.classList.toggle("selected", !isSelected);
         container.classList.toggle("visible", !isSelected);
-        const shadowBox = document.querySelector(
-          `.tab-overlay-container.${this.identifier} > .sidebar-shadow-box`
-        );
         if (isSelected) {
           container.addEventListener(
             "transitionend",
-            () => {
-              contentElement.classList.remove("selected");
-              shadowBox.classList.remove("visible");
-            },
+            () => contentElement.classList.remove("selected"),
             { once: true }
           );
         } else {
           contentElement.classList.add("selected");
-          shadowBox.classList.add("visible");
         }
       } else {
         tabElement.classList.remove("selected");
@@ -91,15 +99,34 @@ export class Sidebar {
   attach(element) {
     this.container = element;
     this.initResizeGutter();
+    this.initTabsOpening();
 
     if (localStorage.getItem(`fontra-selected-sidebar-${this.identifier}`)) {
       const container = document.querySelector(`.sidebar-container.${this.identifier}`);
-      const shadowBox = document.querySelector(
-        `.tab-overlay-container.${this.identifier} > .sidebar-shadow-box`
-      );
       container.classList.add("visible");
-      shadowBox.classList.add("visible");
     }
+  }
+
+  // Tabs open after 2s of rest (movement restarts the wait) and close on leave.
+  initTabsOpening() {
+    const tabs = this.container.querySelector(
+      `.tab-pane.${this.identifier} > .tab-pane-tabs`
+    );
+    if (!tabs) {
+      return;
+    }
+    let timer;
+    tabs.addEventListener("pointermove", () => {
+      if (tabs.classList.contains("open")) {
+        return;
+      }
+      clearTimeout(timer);
+      timer = setTimeout(() => tabs.classList.add("open"), 2000);
+    });
+    tabs.addEventListener("pointerleave", () => {
+      clearTimeout(timer);
+      tabs.classList.remove("open");
+    });
   }
 
   applyWidth(width, saveLocalStorage = false) {
@@ -107,7 +134,7 @@ export class Sidebar {
       return;
     }
     if (saveLocalStorage) {
-      localStorage.setItem(`fontra-sidebar-width-${this.identifier}`, width);
+      setDesktopPreference(`fontra-sidebar-width-${this.identifier}`, width);
     }
     document.documentElement.style.setProperty(
       `--sidebar-content-width-${this.identifier}`,
@@ -143,15 +170,14 @@ export class Sidebar {
     let width;
     const onPointerMove = (event) => {
       if (sidebarResizing) {
-        let cssProperty;
+        // growDirection only flips the sign of the drag delta.
+        let cssProperty = `--sidebar-content-width-${this.identifier}`;
         if (growDirection === "left") {
           width = initialWidth + (initialPointerCoordinateX - event.clientX);
-          cssProperty = "--sidebar-content-width-right";
         } else {
           width = initialWidth + (event.clientX - initialPointerCoordinateX);
-          cssProperty = "--sidebar-content-width-left";
         }
-        width = clamp(width, MIN_SIDEBAR_WIDTH, MAX_SIDEBAR_WIDTH);
+        width = Math.round(clamp(width, MIN_SIDEBAR_WIDTH, MAX_SIDEBAR_WIDTH));
         document.documentElement.style.setProperty(cssProperty, `${width}px`);
       }
     };

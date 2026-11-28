@@ -113,7 +113,7 @@ class RemoteObjectConnection:
                     "exception": f"unknown method {methodName}",
                 }
         except Exception as e:
-            logger.error("uncaught exception: %r", e)
+            logger.error("uncaught exception: %r", e, exc_info=True)
             if self.verboseErrors:
                 traceback.print_exc()
             response = {"client-call-id": clientCallID, "exception": repr(e)}

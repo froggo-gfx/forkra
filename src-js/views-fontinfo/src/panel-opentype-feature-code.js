@@ -298,10 +298,22 @@ export class OpenTypeFeatureCodePanel extends BaseInfoPanel {
   static fontAttributes = ["features", "glyphMap", "conditionalSubstitutions"];
 
   async setupUI() {
-    this.updateFeatureCode = scheduleCalls(
-      (update) => this._updateFeatureCode(update),
-      350
-    );
+    this._pendingFeatureUpdate = null;
+    this.updateFeatureCode = scheduleCalls((update) => {
+      this._pendingFeatureUpdate = null;
+      this._updateFeatureCode(update);
+    }, 350);
+    if (!this._registeredCloseFlusher) {
+      // A desktop close must commit the debounced (350ms) change.
+      this._registeredCloseFlusher = true;
+      this.viewController.desktopCloseSession?.addFlusher(async () => {
+        const update = this._pendingFeatureUpdate;
+        this._pendingFeatureUpdate = null;
+        if (update) {
+          await this._updateFeatureCode(update);
+        }
+      });
+    }
 
     this.shaperController = new ShaperController(
       this.fontController,
@@ -362,6 +374,7 @@ export class OpenTypeFeatureCodePanel extends BaseInfoPanel {
         EditorView.lineWrapping,
         EditorView.updateListener.of((update) => {
           if (update.docChanged) {
+            this._pendingFeatureUpdate = update;
             this.updateFeatureCode(update);
           }
         }),
@@ -454,9 +467,7 @@ export class OpenTypeFeatureCodePanel extends BaseInfoPanel {
           [
             html.createDomElement("inline-svg", {
               class: "font-info-opentype-feature-code-error-icon",
-              src: isWarning
-                ? "/tabler-icons/alert-triangle.svg"
-                : "/tabler-icons/bug.svg",
+              src: isWarning ? "alert-triangle" : "bug",
             }),
             message.text,
             html.div({ class: "fea-error-line-number" }, [lineNumberString]),

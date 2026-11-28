@@ -6,6 +6,7 @@ export class MouseTracker {
   constructor(options) {
     this._dragFunc = options.drag;
     this._hoverFunc = options.hover;
+    this._cancelFunc = options.cancel;
     this._eventStream = undefined;
     this._lastMouseDownEvent = undefined;
     this._getTapCount = getTapCounter();
@@ -15,6 +16,10 @@ export class MouseTracker {
   _addEventListeners(element) {
     element.addEventListener("mousedown", (event) => this.handleMouseDown(event));
     element.addEventListener("touchstart", (event) => this.handleMouseDown(event));
+    // Capture phase, stopped below, so Esc only cancels the drag.
+    window.addEventListener("keydown", (event) => this.handleEscape(event), {
+      capture: true,
+    });
     window.addEventListener("keydown", (event) => this.handleModifierKeyChange(event));
     window.addEventListener("keyup", (event) => this.handleModifierKeyChange(event));
     element.addEventListener("mousemove", (event) => this.handleMouseMove(event));
@@ -36,7 +41,20 @@ export class MouseTracker {
   }
 
   handleMouseDown(event) {
-    if (event.button === 2 || event.ctrlKey) {
+    // Right button cancels a drag (the owner reverts); the context menu is swallowed.
+    if (event.button === 2 && this._eventStream && !this._eventStream.isDone()) {
+      window.addEventListener(
+        "contextmenu",
+        (menuEvent) => {
+          menuEvent.preventDefault();
+          menuEvent.stopImmediatePropagation();
+        },
+        { capture: true, once: true }
+      );
+      this._cancelDrag();
+      return;
+    }
+    if (event.button === 2) {
       // We're not handling contextual menus
       return;
     }
@@ -58,6 +76,21 @@ export class MouseTracker {
     window._fontraMouseTracker = this;
     this._eventStream = new QueueIterator(1, true);
     this._dragFunc(this._eventStream, event);
+  }
+
+  _cancelDrag() {
+    this._cancelFunc?.();
+    delete window._fontraMouseTracker;
+    this._eventStream.done();
+    this._eventStream = undefined;
+  }
+
+  handleEscape(event) {
+    if (event.key === "Escape" && this._eventStream && !this._eventStream.isDone()) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      this._cancelDrag();
+    }
   }
 
   handleMouseMove(event) {

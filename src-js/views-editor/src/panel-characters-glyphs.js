@@ -21,15 +21,19 @@ import Panel from "./panel.js";
 import { equalGlyphSelection } from "./scene-controller.js";
 
 export default class CharactersGlyphsPanel extends Panel {
-  identifier = "characters-glyphs";
-  iconPath = "/tabler-icons/columns.svg";
+  static identifier = "characters-glyphs";
+  static iconPath = "columns";
+  static tabLabel = "characters";
 
   static styles = `
-    .main-section {
-      box-sizing: border-box;
-      height: 100%;
-      overflow: hidden;
-      padding: 1em;
+    .chars-card {
+      flex: 1 1 auto;
+      min-height: 0;
+    }
+
+    .chars-card > ui-accordion {
+      flex: 1 1 auto;
+      min-height: 0;
     }
   `;
 
@@ -78,12 +82,13 @@ export default class CharactersGlyphsPanel extends Panel {
       {
         key: "character",
         title: " ",
-        width: "1.8em",
+        fitText: "W",
       },
       {
         key: "codePoint",
         title: translate("sidebar.selection-info.unicode"),
-        width: "5em",
+        width: 56,
+        minWidth: 32,
         get: (item) =>
           item.codePoint
             ? makeUPlusStringFromCodePoint(item.codePoint)
@@ -102,17 +107,19 @@ export default class CharactersGlyphsPanel extends Panel {
       {
         key: "script",
         title: translate("sidebar.text-entry.script"),
-        width: "4em",
+        width: 48,
+        minWidth: 32,
         get: (item) =>
           item.codePoint ? getGlyphInfoFromCodePoint(item.codePoint)?.script : "",
       },
       {
         key: "index",
         title: translate("sidebar.characters-glyphs.index"),
-        width: "3em",
+        fitText: "0000",
       },
     ];
     this.characterList = new UIList();
+    this.characterList.setAttribute("look", "select");
     this.characterList.columnDescriptions = characterListColumnDescriptions;
     this.characterList.showHeader = true;
     this.characterList.minHeight = "5em";
@@ -170,6 +177,7 @@ export default class CharactersGlyphsPanel extends Panel {
     });
 
     this.glyphList = new UIList();
+    this.glyphList.setAttribute("look", "select");
     this.glyphList.columnDescriptions = this._getGlyphListColumnDescriptions();
     this.glyphList.showHeader = true;
     this.glyphList.minHeight = "5em";
@@ -186,6 +194,7 @@ export default class CharactersGlyphsPanel extends Panel {
     );
 
     this.shapingDebuggerList = new UIList();
+    this.shapingDebuggerList.setAttribute("look", "select");
     this.shapingDebuggerList.minHeight = "5em";
     this.shapingDebuggerList.settingsStorageKey = "chars-glyphs-shaping-debugger-list";
     this.shapingDebuggerList.addEventListener("listSelectionChanged", (event) =>
@@ -285,8 +294,8 @@ export default class CharactersGlyphsPanel extends Panel {
     `);
 
     this.accordion = new Accordion();
-    this.accordion.appendStyle(`
-      ui-list {
+    this._appendStyle(`
+      ui-accordion ui-list {
         box-sizing: border-box;
         height: 100%;
         overflow: hidden;
@@ -308,8 +317,9 @@ export default class CharactersGlyphsPanel extends Panel {
           icon: "menu-2",
           id: "shaping-debugger-options-button",
           tooltip: translate(
-            "sidebar.characters-glyphs.shaping-debugger.options-menu-tooltip"
+            "sidebar.characters-glyphs.shaping-debugger.options-menu.tooltip"
           ),
+          tooltipposition: "left",
           onclick: (event) => this.showShapingDebuggerOptionsMenu(event),
         }),
       },
@@ -323,6 +333,7 @@ export default class CharactersGlyphsPanel extends Panel {
           tooltip: translate(
             "sidebar.characters-glyphs.output-glyphs.options-menu-tooltip"
           ),
+          tooltipposition: "left",
           onclick: (event) => this.showOutputGlyphsOptionsMenu(event),
         }),
       },
@@ -331,8 +342,15 @@ export default class CharactersGlyphsPanel extends Panel {
     this.accordion.onItemOpenClose = (item, open) =>
       this._accordionItemOpenClose(item, open);
 
+    this.accordion.setAttribute("switch", "");
+
     return html.div({ class: "panel" }, [
-      html.div({ class: "main-section" }, [this.accordion]),
+      html.div({ class: "card-column panel-section--flex" }, [
+        html.div({ class: "card chars-card" }, [
+          html.div({ class: "card-heading" }, ["characters & glyphs"]),
+          this.accordion,
+        ]),
+      ]),
     ]);
   }
 
@@ -350,11 +368,12 @@ export default class CharactersGlyphsPanel extends Panel {
       {
         key: "advance",
         title: translate("sidebar.characters-glyphs.advance"),
-        width: "5em",
+        // Four digits plus room for a kern.
+        fitText: "0000 − 000",
         align: "right",
         get: (item) => {
           const kern = item.advance - item.originalAdvance;
-          const sign = kern < 0 ? "\u2212" : "+"; // U+2212: MINUS SIGN
+          const sign = kern < 0 ? "\u2212" : "+";
           return kern && showKern
             ? `${item.originalAdvance}\u200A${sign}\u200A${Math.abs(kern)}`
             : item.advance;
@@ -363,19 +382,19 @@ export default class CharactersGlyphsPanel extends Panel {
       {
         key: "dx",
         title: "ΔX",
-        width: "3em",
+        fitText: "0000",
         align: "right",
       },
       {
         key: "dy",
         title: "ΔY",
-        width: "3em",
+        fitText: "0000",
         align: "right",
       },
       {
         key: "cluster",
         title: translate("sidebar.characters-glyphs.cluster"),
-        width: "3em",
+        fitText: "0000",
         align: "right",
       },
     ];
@@ -634,14 +653,14 @@ export default class CharactersGlyphsPanel extends Panel {
               class: `indent-block changed-icon ${
                 messageItem.childChanged ? "nested" : ""
               }`,
-              src: "/tabler-icons/arrow-big-right.svg",
+              src: "arrow-big-right",
             })
           : html.span({ class: "indent-block changed-icon" });
 
       const foldingChevron = children?.length
         ? html.createDomElement("inline-svg", {
             class: `indent-block folding-icon ${messageItem.open ? "" : "closed"}`,
-            src: "/tabler-icons/chevron-up.svg",
+            src: "chevron-up",
             onclick: (event) => {
               event.preventDefault();
               event.stopImmediatePropagation();

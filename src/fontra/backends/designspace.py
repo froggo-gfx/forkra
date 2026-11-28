@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import os
 import pathlib
@@ -8,6 +9,7 @@ import shutil
 import uuid
 from collections import defaultdict
 from collections.abc import Iterable, Iterator
+from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
 from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime
@@ -25,6 +27,7 @@ from fontTools.designspaceLib import (
     SourceDescriptor,
 )
 from fontTools.feaLib.error import FeatureLibError
+from fontTools.misc.filesystem import errors as fsErrors
 from fontTools.misc.transform import DecomposedTransform, Transform
 from fontTools.pens.pointPen import AbstractPointPen
 from fontTools.pens.recordingPen import RecordingPointPen
@@ -90,6 +93,9 @@ LAYER_NAME_MAPPING_LIB_KEY = "xyz.fontra.layer-names"
 GLYPH_INFOS_LIB_KEY = "xyz.fontra.glyph-infos"
 GLYPH_CUSTOM_DATA_LIB_KEY = "xyz.fontra.customData"
 GLYPH_SOURCE_CUSTOM_DATA_LIB_KEY = "xyz.fontra.glyph.source.customData"
+# JSON text: customData can hold nulls, which plists cannot.
+LAYER_CUSTOM_DATA_LIB_KEY = "xyz.fontra.layer.customData"
+SOURCES_CUSTOM_DATA_LIB_KEY = "xyz.fontra.source.customData"
 LINE_METRICS_HOR_ZONES_KEY = "xyz.fontra.lineMetricsHorizontalLayout.zones"
 GLYPH_NOTE_LIB_KEY = "fontra.glyph.note"
 RF_GUIDELINE_LOCK_LIB_PREFIX = "com.typemytype.robofont.guideline.locked."
@@ -217,11 +223,14 @@ ufoInfoAttributesToRoundTrip = [
 
 # Let's NOT expose (for now):
 #     "openTypeHeadFlags",  # too low level?
-#     "openTypeHeadLowestRecPPEM", # the smallest readable size might different between fonts (eg. Text vs. Display) # noqa: E501
-#     "openTypeNameRecords", # more complex, can be all, family level, source level and instance level + different languages # noqa: E501
+#     "openTypeHeadLowestRecPPEM", # the smallest readable size might different between fonts (eg.
+# Text vs. Display) # noqa: E501
+#     "openTypeNameRecords", # more complex, can be all, family level, source level and instance
+# level + different languages # noqa: E501
 #     "postscriptUniqueID",
 #     "postscriptWeightName",
-#     "postscriptDefaultCharacter", # The name of the glyph that should be used as the default character in PFM files. # noqa: E501
+#     "postscriptDefaultCharacter", # The name of the glyph that should be used as the default
+# character in PFM files. # noqa: E501
 #     "postscriptDefaultWidthX", # Default width for glyphs.
 #     "postscriptNominalWidthX", # Nominal width for glyphs.
 
@@ -1266,10 +1275,17 @@ class DesignspaceBackend(WatchableBackend, WritableBaseBackend):
 
     async def getSources(self) -> dict[str, FontSource]:
         unitsPerEm = await self.getUnitsPerEm()
-        return {
+        sources = {
             dsSource.identifier: dsSource.asFontraFontSource(unitsPerEm)
             for dsSource in self.dsSources
         }
+        storedCustomData = json.loads(
+            self._getFontLib().get(SOURCES_CUSTOM_DATA_LIB_KEY, "{}")
+        )
+        for identifier, customData in storedCustomData.items():
+            if identifier in sources:
+                sources[identifier].customData.update(customData)
+        return sources
 
     async def putSources(self, sources: dict[str, FontSource]) -> None:
         newDSSources: ItemList[DSSource] = ItemList()
@@ -1365,7 +1381,23 @@ class DesignspaceBackend(WatchableBackend, WritableBaseBackend):
 
         self._addNonSourceLayers()
 
-        self._writeDesignSpaceDocument()
+        # Sparse sources have no UFO, so this lives in the font lib.
+        sourcesCustomData = {}
+        for identifier, source in sources.items():
+            customData = {
+                key: value
+                for key, value in source.customData.items()
+                if key not in ufoInfoAttributesToRoundTrip
+            }
+            if customData:
+                sourcesCustomData[identifier] = customData
+        lib = self._getFontLib()
+        storeInDict(
+            lib,
+            SOURCES_CUSTOM_DATA_LIB_KEY,
+            json.dumps(sourcesCustomData) if sourcesCustomData else None,
+        )
+        self._putFontLib(lib)
 
         await self.fileWatcherNotifyCallbacks({"glyphs": None})
 
@@ -1621,12 +1653,26 @@ class DesignspaceBackend(WatchableBackend, WritableBaseBackend):
 
         return imageIdentifier
 
-    async def getCustomData(self) -> dict[str, Any]:
+    def _getFontLib(self) -> dict[str, Any]:
         return deepcopy(self.dsDoc.lib)
 
-    async def putCustomData(self, lib) -> None:
-        self.dsDoc.lib = deepcopy(lib)
+    def _putFontLib(self, lib) -> None:
+        self.dsDoc.lib = lib
         self._writeDesignSpaceDocument()
+
+    async def getCustomData(self) -> dict[str, Any]:
+        lib = self._getFontLib()
+        lib.pop(SOURCES_CUSTOM_DATA_LIB_KEY, None)
+        return lib
+
+    async def putCustomData(self, lib) -> None:
+        lib = deepcopy(lib)
+        storeInDict(
+            lib,
+            SOURCES_CUSTOM_DATA_LIB_KEY,
+            self._getFontLib().get(SOURCES_CUSTOM_DATA_LIB_KEY),
+        )
+        self._putFontLib(lib)
 
     async def getGlyphInfos(self) -> dict[str, Any]:
         lib = self.defaultReader.readLib()
@@ -2017,10 +2063,10 @@ class UFOBackend(DesignspaceBackend):
     def _reloadEverything(self) -> None:
         self._initialize(self.dsDoc)
 
-    async def getCustomData(self) -> dict[str, Any]:
+    def _getFontLib(self) -> dict[str, Any]:
         return self.defaultReader.readLib()
 
-    async def putCustomData(self, lib) -> None:
+    def _putFontLib(self, lib) -> None:
         self.defaultWriter.writeLib(lib)
         self.fileWatcherIgnoreNextChange(
             os.path.join(self.defaultUFOLayer.path, LIB_FILENAME)
@@ -2360,6 +2406,7 @@ def ufoLayerToStaticGlyph(glyphSet, glyphName, penClass=PackedPathPointPen):
         anchors=unpackAnchors(glyph.anchors),
         guidelines=unpackGuidelines(glyph.guidelines, glyph.lib),
         backgroundImage=unpackBackgroundImage(glyph.image),
+        customData=json.loads(glyph.lib.get(LAYER_CUSTOM_DATA_LIB_KEY, "{}")),
     )
 
     return staticGlyph, glyph
@@ -2512,6 +2559,12 @@ def populateUFOLayerGlyph(
 ) -> Callable[[AbstractPointPen], None]:
     pen = RecordingPointPen()
 
+    storeInLib(
+        layerGlyph,
+        LAYER_CUSTOM_DATA_LIB_KEY,
+        json.dumps(staticGlyph.customData) if staticGlyph.customData else None,
+    )
+
     layerGlyph.width = staticGlyph.xAdvance
     if staticGlyph.yAdvance is not None:
         layerGlyph.height = staticGlyph.yAdvance
@@ -2552,9 +2605,30 @@ def populateUFOLayerGlyph(
 
 
 def getGlyphMapFromGlyphSet(glyphSet):
+    # getGLIF resolves real paths (two Windows syscalls per file), costing more than reading;
+    # on-disk glyph sets are read directly.
+    try:
+        glyphsDir = pathlib.Path(glyphSet.fs.getsyspath(""))
+    except fsErrors.NoSysPath:
+        glyphsDir = None
+
+    def readDirectly(glyphName):
+        try:
+            return (glyphsDir / glyphSet.contents[glyphName]).read_bytes()
+        except OSError:
+            return None  # getGLIF below raises its own error for a missing file
+
+    glyphNames = list(glyphSet.keys())
+    glifDatas = [None] * len(glyphNames)
+    if glyphsDir is not None:
+        # First reads after boot wait on virus scanning (~7 ms per file): 1300 glyphs took 8 s
+        # serially, 0.5 s in parallel.
+        with ThreadPoolExecutor() as executor:
+            glifDatas = list(executor.map(readDirectly, glyphNames))
     glyphMap = {}
-    for glyphName in glyphSet.keys():
-        glifData = glyphSet.getGLIF(glyphName)
+    for glyphName, glifData in zip(glyphNames, glifDatas):
+        if glifData is None:
+            glifData = glyphSet.getGLIF(glyphName)
         gn, codePoints = extractGlyphNameAndCodePoints(glifData)
         glyphMap[glyphName] = codePoints
     return glyphMap

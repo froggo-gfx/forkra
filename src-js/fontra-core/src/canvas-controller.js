@@ -1,8 +1,19 @@
 import { normalizeRect, rectCenter, validateRect } from "./rectangle.ts";
-import { assert, clamp, consolidateCalls, isNumber, withSavedState } from "./utils.ts";
+import {
+  assert,
+  clamp,
+  consolidateCallsToAnimationFrame,
+  isNumber,
+  withSavedState,
+} from "./utils.ts";
 
 const DEFAULT_MIN_MAGNIFICATION = 0.005;
 const DEFAULT_MAX_MAGNIFICATION = 200;
+
+// Time constant of the wheel-notch zoom glide, in ms.
+const ZOOM_GLIDE_MS = 60;
+// The zoom counts as moving until this long after its last step; layers that rebuild per magnification wait.
+const ZOOM_SETTLE_MS = 150;
 
 export class CanvasController {
   constructor(canvas, magnificationChangedCallback) {
@@ -50,7 +61,7 @@ export class CanvasController {
     // canvas.addEventListener("pointerup", this.onEvent.bind(this), false);
     // canvas.addEventListener("pointercancel", this.onEvent.bind(this), false);
 
-    this.requestUpdate = consolidateCalls(() => this.draw());
+    this.requestUpdate = consolidateCallsToAnimationFrame(() => this.draw());
     this.updateDevicePixelRatio();
   }
 
@@ -97,6 +108,11 @@ export class CanvasController {
     return h;
   }
 
+  // Viewport-relative; offsetLeft/Top are relative to the nearest positioned ancestor.
+  get canvasRect() {
+    return this.canvas.parentElement.getBoundingClientRect();
+  }
+
   get devicePixelRatio() {
     // return 1;  // To test normal resolution on Retina displays
     return window.devicePixelRatio;
@@ -133,8 +149,8 @@ export class CanvasController {
     this.canvas.style.width = this.canvas.width / scale + "px";
     this.canvas.style.height = this.canvas.height / scale + "px";
 
-    const parentOffsetX = this.canvas.parentElement.offsetLeft;
-    const parentOffsetY = this.canvas.parentElement.offsetTop;
+    const parentOffsetX = this.canvasRect.left;
+    const parentOffsetY = this.canvasRect.top;
 
     if (this.previousOffsets) {
       // Try to keep the scroll position constant relative to the
@@ -151,6 +167,8 @@ export class CanvasController {
   }
 
   draw() {
+    // Steps glides in the drawing frame; a separate frame callback would draw each step a frame late.
+    this._stepGlides(performance.now());
     const scale = this.devicePixelRatio;
     this.context.clearRect(0, 0, this.canvas.width, this.canvas.height);
     if (!this.sceneView) {
@@ -191,16 +209,28 @@ export class CanvasController {
       // Note: wheel events with ctrlKey down is *also* how zoom gestures on trackpads
       // are received, on both Windows and macOS.
       const scaleDown = clunkyScrollWheel ? 500 : event.ctrlKey ? 100 : 300;
-      this._doPinchMagnify(event, 1 - deltaY / scaleDown);
+      if (clunkyScrollWheel) {
+        // Wheel notches glide; trackpads send small steps and zoom directly.
+        this._glideMagnify(event, 1 - deltaY / scaleDown);
+      } else {
+        this._doPinchMagnify(event, 1 - deltaY / scaleDown);
+      }
     } else {
       const scaleDown = clunkyScrollWheel ? 3 : 1;
+      const step = { x: 0, y: 0 };
       if (Math.abs(deltaX) > Math.abs(deltaY)) {
-        this.origin.x -= deltaX / scaleDown;
+        step.x = -deltaX / scaleDown;
       } else {
-        this.origin[event.shiftKey ? "x" : "y"] -= deltaY / scaleDown;
+        step[event.shiftKey ? "x" : "y"] = -deltaY / scaleDown;
       }
-      this.requestUpdate();
-      this._dispatchEvent("viewBoxChanged", "origin");
+      if (clunkyScrollWheel) {
+        this._glideScroll(step);
+      } else {
+        this.origin.x += step.x;
+        this.origin.y += step.y;
+        this.requestUpdate();
+        this._dispatchEvent("viewBoxChanged", "origin");
+      }
     }
   }
 
@@ -282,9 +312,86 @@ export class CanvasController {
     // adjust origin
     this.origin.x += (1 - zoomFactor) * center.x * prevMagnification;
     this.origin.y -= (1 - zoomFactor) * center.y * prevMagnification;
+    this._markZooming();
     this._magnificationChangedCallback?.(this.magnification);
     this.requestUpdate();
     this._dispatchEvent("viewBoxChanged", "magnification");
+  }
+
+  // `isZooming` while the zoom moves; one more draw after it settles lets held layers catch up.
+  _markZooming() {
+    this.isZooming = true;
+    clearTimeout(this._zoomSettleTimer);
+    this._zoomSettleTimer = setTimeout(() => {
+      this.isZooming = false;
+      this.requestUpdate();
+    }, ZOOM_SETTLE_MS);
+  }
+
+  // Eases the magnification toward a target each notch multiplies, about the cursor. Notches mid-glide add to the target.
+  _glideMagnify(event, zoomFactor) {
+    const glide = this._zoomGlide;
+    const target = clamp(
+      (glide ? glide.target : this.magnification) * zoomFactor,
+      this.minMagnification,
+      this.maxMagnification
+    );
+    const anchor = { pageX: event.pageX, pageY: event.pageY };
+    if (glide) {
+      glide.target = target;
+      glide.anchor = anchor;
+      return;
+    }
+    this._zoomGlide = { target, anchor, time: performance.now() };
+    this.requestUpdate();
+  }
+
+  // Eases the origin through the remaining notch distance, by increments, so a concurrent pan is kept.
+  _glideScroll(step) {
+    const glide = this._scrollGlide;
+    if (glide) {
+      glide.x += step.x;
+      glide.y += step.y;
+      return;
+    }
+    this._scrollGlide = { x: step.x, y: step.y, time: performance.now() };
+    this.requestUpdate();
+  }
+
+  _stepGlides(now) {
+    const zoom = this._zoomGlide;
+    if (zoom) {
+      const dt = Math.max(0, now - zoom.time);
+      zoom.time = now;
+      const remaining = Math.log(zoom.target / this.magnification);
+      if (Math.abs(remaining) < 0.002) {
+        delete this._zoomGlide;
+        this._doPinchMagnify(zoom.anchor, zoom.target / this.magnification);
+      } else {
+        // Covers ~63% of what is left every ZOOM_GLIDE_MS, whatever the frame rate.
+        const share = 1 - Math.exp(-dt / ZOOM_GLIDE_MS);
+        this._doPinchMagnify(zoom.anchor, Math.exp(remaining * share));
+      }
+    }
+    const scroll = this._scrollGlide;
+    if (scroll) {
+      const dt = Math.max(0, now - scroll.time);
+      scroll.time = now;
+      const done = Math.hypot(scroll.x, scroll.y) < 0.5;
+      const share = done ? 1 : 1 - Math.exp(-dt / ZOOM_GLIDE_MS);
+      const dx = scroll.x * share;
+      const dy = scroll.y * share;
+      scroll.x -= dx;
+      scroll.y -= dy;
+      this.origin.x += dx;
+      this.origin.y += dy;
+      if (done) {
+        delete this._scrollGlide;
+      } else {
+        this.requestUpdate();
+      }
+      this._dispatchEvent("viewBoxChanged", "origin");
+    }
   }
 
   onEvent(event) {
@@ -304,12 +411,9 @@ export class CanvasController {
     if (event.x === undefined) {
       event = { x: event.pageX, y: event.pageY };
     }
-    const x =
-      (event.x - this.canvas.parentElement.offsetLeft - this.origin.x) /
-      this.magnification;
-    const y =
-      -(event.y - this.canvas.parentElement.offsetTop - this.origin.y) /
-      this.magnification;
+    const rect = this.canvasRect;
+    const x = (event.x - rect.left - this.origin.x) / this.magnification;
+    const y = -(event.y - rect.top - this.origin.y) / this.magnification;
 
     assert(isNumber(x));
     assert(isNumber(y));
@@ -329,17 +433,13 @@ export class CanvasController {
   }
 
   getViewBox() {
-    const width = this.canvasWidth;
-    const height = this.canvasHeight;
-    const left = this.canvas.parentElement.offsetLeft;
-    const top = this.canvas.parentElement.offsetTop;
-    const bottomLeft = this.localPoint({ x: 0 + left, y: 0 + top });
-    const topRight = this.localPoint({ x: width + left, y: height + top });
+    const { width, height } = this.canvasRect;
+    const { x, y } = this.origin;
     const viewBox = normalizeRect({
-      xMin: bottomLeft.x,
-      yMin: bottomLeft.y,
-      xMax: topRight.x,
-      yMax: topRight.y,
+      xMin: -x / this.magnification,
+      yMin: (y - height) / this.magnification,
+      xMax: (width - x) / this.magnification,
+      yMax: y / this.magnification,
     });
     validateRect(viewBox);
     return viewBox;

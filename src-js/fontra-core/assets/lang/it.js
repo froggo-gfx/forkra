@@ -94,7 +94,7 @@ export const strings = {
   "axes.add": "Aggiungi nuovo asse",
   "axes.axis-values": "Valori asse",
   "axes.create": "Nuovo asse",
-  "axes.delete-axis": "Elimina asse",
+  "axes.delete-axis.tooltip": "Elimina asse",
   "axes.mapping-graph": "Grafico di mappatura",
   "axes.mapping-list": "Elenco mappatura",
   "axes.mapping.source": "Sorgente",
@@ -160,9 +160,9 @@ export const strings = {
   "conditional-substitutions.substitutions.remove": "Rimuovi sostituizione",
   "conditional-substitutions.substitutions.title": "Sostituzioni",
   "conditional-substitutions.title": "Sostituzioni condizionali",
-  "cross-axis-mapping.axis-participates":
+  "cross-axis-mapping.axis-participates.tooltip":
     "Se selezionato, questo asse partecipa alla mappatura",
-  "cross-axis-mapping.delete": "Elimina mappatura inter-asse",
+  "cross-axis-mapping.delete.tooltip": "Elimina mappatura inter-asse",
   "cross-axis-mapping.description": "Descrizione",
   "cross-axis-mapping.groupDescription": "Descrizione gruppo",
   "cross-axis-mapping.header.inputLocation": "Posizione di input",
@@ -297,9 +297,9 @@ export const strings = {
   "glyph-organizing.glyph-set.add-remove-glyph-set":
     "Aggiungi/rimuovi set di glifi predefiniti",
   "glyph-organizing.glyph-set.collection": "Collezione",
-  "glyph-organizing.glyph-set.copy-to": "Copia in “%0”",
+  "glyph-organizing.glyph-set.copy-to.tooltip": "Copia in “%0”",
   "glyph-organizing.glyph-set.edit": "Modifica set di glifi",
-  "glyph-organizing.glyph-set.reload": "Ricarica",
+  "glyph-organizing.glyph-set.reload.tooltip": "Ricarica",
   "glyph-organizing.glyph-set.source-link": "Origine",
   "glyph-organizing.group-by": "Raggruppa per",
   "glyph-organizing.group-by.block": "Blocco",
@@ -389,7 +389,7 @@ export const strings = {
   "sidebar.characters-glyphs.output-glyphs.show-kerning-for-advance":
     "Mostra la crenatura nella colonna Avanz.",
   "sidebar.characters-glyphs.shaping-debugger": "Debugger di modellazione testo",
-  "sidebar.characters-glyphs.shaping-debugger.options-menu-tooltip":
+  "sidebar.characters-glyphs.shaping-debugger.options-menu.tooltip":
     "Opzioni debugger di modellazione testo",
   "sidebar.characters-glyphs.shaping-debugger.show-ineffective-items":
     "Mostra elementi inefficaci",
@@ -418,14 +418,14 @@ export const strings = {
     "Mostra assi nascosti",
   "sidebar.designspace-navigation.font-axes-view-options-menu.show-only-effective-location":
     "Mostra solo posizione effettiva",
-  "sidebar.designspace-navigation.font-axes.edit": "Modifica assi del font",
-  "sidebar.designspace-navigation.font-axes.reset": "Ripristina assi del font",
+  "sidebar.designspace-navigation.font-axes.edit.tooltip": "Modifica assi del font",
+  "sidebar.designspace-navigation.font-axes.reset.tooltip": "Ripristina assi del font",
   "sidebar.designspace-navigation.glyph-axes": "Assi del glifo",
   "sidebar.designspace-navigation.glyph-axes.edit": "Modifica assi del glifo",
-  "sidebar.designspace-navigation.glyph-axes.reset": "Ripristina assi del glifo",
+  "sidebar.designspace-navigation.glyph-axes.reset.tooltip": "Ripristina assi del glifo",
   "sidebar.designspace-navigation.glyph-source-layers": "Livelli sorgente",
   "sidebar.designspace-navigation.glyph-sources": "Sorgenti del glifo",
-  "sidebar.designspace-navigation.glyph-sources-sort-options": "Opzioni di ordinamento",
+  "sidebar.designspace-navigation.glyph-sources-sort-options.tooltip": "Opzioni di ordinamento",
   "sidebar.designspace-navigation.glyph-sources-sort-options.by-axis-value":
     "Ordina per valore dell'asse",
   "sidebar.designspace-navigation.glyph-sources-sort-options.by-source-name":
@@ -507,7 +507,7 @@ export const strings = {
   "sidebar.selection-info.component.translate": "Traslazione",
   "sidebar.selection-info.dialog.unlock-glyph.title":
     "Sei sicuro di voler sbloccare il glifo %0?",
-  "sidebar.selection-info.dimensions": "Dimensioni",
+  "sidebar.selection-info.dimensions.tooltip": "Dimensioni",
   "sidebar.selection-info.glyph-locking.tooltip.lock": "Blocca glifo",
   "sidebar.selection-info.glyph-locking.tooltip.read-only":
     "Il glifo è in sola lettura",
@@ -536,17 +536,17 @@ export const strings = {
   "sidebar.selection-transformation.flip": "Capovolgi",
   "sidebar.selection-transformation.flip.horizontally": "Capovolgi orizzontalmente",
   "sidebar.selection-transformation.flip.vertically": "Capovolgi verticalmente",
-  "sidebar.selection-transformation.move": "Sposta",
+  "sidebar.selection-transformation.move.tooltip": "Sposta",
   "sidebar.selection-transformation.origin": "Origine",
-  "sidebar.selection-transformation.origin.bottom.center": "Origine centrale inferiore",
-  "sidebar.selection-transformation.origin.bottom.left": "Origine in basso a sinistra",
-  "sidebar.selection-transformation.origin.bottom.right": "Origine in basso a destra",
-  "sidebar.selection-transformation.origin.middle.center": "Origine centrale",
-  "sidebar.selection-transformation.origin.middle.left": "Origine centrale sinistra",
-  "sidebar.selection-transformation.origin.middle.right": "Origine del centro destra",
-  "sidebar.selection-transformation.origin.top.center": "Origine centrale superiore",
-  "sidebar.selection-transformation.origin.top.left": "Origine in alto a sinistra",
-  "sidebar.selection-transformation.origin.top.right": "Origine in alto a destra",
+  "sidebar.selection-transformation.origin.bottom.center.tooltip": "Origine centrale inferiore",
+  "sidebar.selection-transformation.origin.bottom.left.tooltip": "Origine in basso a sinistra",
+  "sidebar.selection-transformation.origin.bottom.right.tooltip": "Origine in basso a destra",
+  "sidebar.selection-transformation.origin.middle.center.tooltip": "Origine centrale",
+  "sidebar.selection-transformation.origin.middle.left.tooltip": "Origine centrale sinistra",
+  "sidebar.selection-transformation.origin.middle.right.tooltip": "Origine del centro destra",
+  "sidebar.selection-transformation.origin.top.center.tooltip": "Origine centrale superiore",
+  "sidebar.selection-transformation.origin.top.left.tooltip": "Origine in alto a sinistra",
+  "sidebar.selection-transformation.origin.top.right.tooltip": "Origine in alto a destra",
   "sidebar.selection-transformation.path-operations": "Operazioni sui tracciati",
   "sidebar.selection-transformation.path-operations.exclude": "Escludi contorni",
   "sidebar.selection-transformation.path-operations.intersect": "Interseca contorni",
@@ -554,7 +554,7 @@ export const strings = {
   "sidebar.selection-transformation.path-operations.union": "Rimuovi sovrapposizioni",
   "sidebar.selection-transformation.rotate": "Ruota",
   "sidebar.selection-transformation.scale": "Scala",
-  "sidebar.selection-transformation.skew": "Inclina",
+  "sidebar.selection-transformation.skew.tooltip": "Inclina",
   "sidebar.selection-transformation.title": "Trasformazione",
   "sidebar.text-entry": "Inserimento testo",
   "sidebar.text-entry.apply-text-shaping":
@@ -563,7 +563,7 @@ export const strings = {
   "sidebar.text-entry.direction": "Direzione",
   "sidebar.text-entry.direction.left-to-right": "Da sinistra a destra",
   "sidebar.text-entry.direction.right-to-left": "Da destra a sinistra",
-  "sidebar.text-entry.reset-features": "Ripristina impostazioni funzionalità OT %0",
+  "sidebar.text-entry.reset-features.tooltip": "Ripristina impostazioni funzionalità OT %0",
   "sidebar.text-entry.script": "Sistema di scrittura (script)",
   "sidebar.text-entry.section.positioning": "Posizionamento",
   "sidebar.text-entry.section.positioning-from-font-data":

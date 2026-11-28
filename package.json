@@ -29,7 +29,9 @@
     "src-js/views-applicationsettings",
     "src-js/views-editor",
     "src-js/views-fontinfo",
-    "src-js/views-fontoverview"
+    "src-js/views-fontoverview",
+    "src-js/views-kerning",
+    "src-js/views-components"
   ],
   "dependencies": {
     "@babel/preset-env": "^8.0.7",

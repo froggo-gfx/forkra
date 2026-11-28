@@ -7,6 +7,7 @@ import {
   clamp,
   compare,
   consolidateCalls,
+  consolidateCallsToAnimationFrame,
   disambiguateGlyphName,
   dumpURLFragment,
   enumerate,
@@ -95,6 +96,37 @@ describe("consolidateCalls", () => {
     setTimeout(() => {
       expect(workedTimes).to.be.equals(1);
     });
+  });
+});
+
+describe("consolidateCallsToAnimationFrame", () => {
+  it("runs the callback once, later, with the first call's arguments", async () => {
+    const calls = [];
+    const fun = consolidateCallsToAnimationFrame((value) => calls.push(value));
+    fun(1);
+    fun(2);
+    expect(calls).to.deep.equal([]);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(calls).to.deep.equal([1]);
+    fun(3);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(calls).to.deep.equal([1, 3]);
+  });
+
+  it("runs on the display's frame where there is one, not on a timer", () => {
+    const frames = [];
+    globalThis.requestAnimationFrame = (callback) => frames.push(callback);
+    try {
+      const calls = [];
+      const fun = consolidateCallsToAnimationFrame(() => calls.push(1));
+      fun();
+      fun();
+      expect(frames.length).to.equal(1);
+      frames[0]();
+      expect(calls).to.deep.equal([1]);
+    } finally {
+      delete globalThis.requestAnimationFrame;
+    }
   });
 });
 
@@ -314,6 +346,18 @@ describe("parseSelection", () => {
     expect(parseSelection(["point/2", "point/3", "point/4"])).deep.equal({
       point: [2, 3, 4],
     });
+  });
+  it("keeps compound selection keys intact", () => {
+    const parsed = parseSelection([
+      "point/12",
+      "point/3",
+      "ribbonPoint/3/5",
+      "ribbonPoint/3/4",
+      "ribbonEdgePoint/3/5/left",
+    ]);
+    expect(parsed.point).to.deep.equal([3, 12]);
+    expect(parsed.ribbonPoint).to.deep.equal(["3/4", "3/5"]);
+    expect(parsed.ribbonEdgePoint).to.deep.equal(["3/5/left"]);
   });
 });
 

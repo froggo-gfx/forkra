@@ -93,16 +93,36 @@ export class RemoteObject {
       this.websocket.onopen = (event) => {
         resolve(event);
         delete this._connectPromise;
-        this.websocket.onclose = (event) => this._trigger("close", event);
-        this.websocket.onerror = (event) => this._trigger("error", event);
+        this.websocket.onclose = (event) => this._handleClose(event);
+        this.websocket.onerror = (event) => {
+          this.rejectPending(new RemoteError("connection error"));
+          this._trigger("error", event);
+        };
         const message = {
           "client-uuid": this.clientUUID,
         };
         this.websocket.send(JSON.stringify(message));
       };
-      this.websocket.onerror = reject;
+      // The browser's Event has no message. Drop the failed attempt so the next call retries.
+      this.websocket.onerror = () => {
+        delete this._connectPromise;
+        reject(new RemoteError("could not connect to the server"));
+      };
     });
     return this._connectPromise;
+  }
+
+  rejectPending(error) {
+    const callbacks = this._callReturnCallbacks;
+    this._callReturnCallbacks = {};
+    for (const { reject } of Object.values(callbacks)) {
+      reject(error);
+    }
+  }
+
+  _handleClose(event) {
+    this.rejectPending(new RemoteError("connection closed"));
+    return this._trigger("close", event);
   }
 
   _default_onclose(event) {
@@ -126,10 +146,14 @@ export class RemoteObject {
     // console.log("incoming message");
     // console.log(message);
     if (initializationError !== undefined) {
+      this.rejectPending(new Error(initializationError));
       this._trigger("initializationError", initializationError);
     } else if (clientCallID !== undefined) {
       // this is a response to a client -> server call
       const returnCallbacks = this._callReturnCallbacks[clientCallID];
+      if (!returnCallbacks) {
+        return;
+      }
       if (message["exception"] !== undefined) {
         returnCallbacks.reject(new RemoteError(message["exception"]));
       } else {
@@ -171,13 +195,16 @@ export class RemoteObject {
       await this._connect();
       this._trigger("reconnect");
     }
-    this.websocket.send(JSON.stringify(message));
-
-    this._callReturnCallbacks[clientCallID] = {};
-    return new Promise((resolve, reject) => {
-      this._callReturnCallbacks[clientCallID].resolve = resolve;
-      this._callReturnCallbacks[clientCallID].reject = reject;
+    const result = new Promise((resolve, reject) => {
+      this._callReturnCallbacks[clientCallID] = { resolve, reject };
     });
+    try {
+      this.websocket.send(JSON.stringify(message));
+    } catch (error) {
+      delete this._callReturnCallbacks[clientCallID];
+      throw error;
+    }
+    return result;
   }
 }
 

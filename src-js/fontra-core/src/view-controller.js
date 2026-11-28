@@ -4,9 +4,11 @@ import { InlineSVG } from "@fontra/web-components/inline-svg.js";
 import { dialog, dialogSetup, message } from "@fontra/web-components/modal-dialog.js";
 import { registerAction } from "./actions.js";
 import { Backend } from "./backend-api.js";
+import { DesktopCloseSession } from "./desktop-close.js";
 import { RemoteError } from "./errors.js";
 import { FontController } from "./font-controller.js";
 import { getRemoteProxy } from "./remote.js";
+import { findNestedActiveElement } from "./utils.ts";
 
 export class ViewController {
   static titlePattern(displayName) {
@@ -22,6 +24,7 @@ export class ViewController {
 
     const remoteFontEngine = await Backend.remoteFont(projectIdentifier, readOnly);
     const controller = new this(remoteFontEngine, projectIdentifier);
+    controller.desktopCloseSession = new DesktopCloseSession(controller);
     remoteFontEngine.on("close", (event) => controller.handleRemoteClose(event));
     remoteFontEngine.on("error", (event) => controller.handleRemoteError(event));
     remoteFontEngine.on("initializationError", (error) =>
@@ -38,17 +41,24 @@ export class ViewController {
     );
     remoteFontEngine.on("reconnect", () => controller.onReconnect());
 
+    controller.startupError = null;
     try {
       await controller.start();
       controller.afterStart();
     } catch (e) {
       console.log(e);
+      controller.startupError = e;
     }
     return controller;
   }
 
   constructor(font, projectIdentifier) {
     this.fontController = new FontController(font);
+    this.fontController.pendingEdits.onError = (error) =>
+      message(
+        "An edit could not be saved",
+        `${error.message ?? error}\n\nThis view no longer matches the saved font. Close and reopen it before you continue.`
+      );
     this.projectIdentifier = projectIdentifier;
 
     document.addEventListener("visibilitychange", (event) => {
@@ -72,9 +82,32 @@ export class ViewController {
     }
   }
 
+  documentTitle() {
+    return this.constructor.titlePattern(this.fontController.metaInfo.projectName);
+  }
+
+  updateDocumentTitle() {
+    document.title = this.documentTitle();
+  }
+
+  // Esc releases focus and text selection in every view, after the views' own handlers (preventDefault marks a used Esc). The canvas keeps focus.
+  setupEscapeReleasesFocus() {
+    window.addEventListener("keydown", (event) => {
+      if (event.key !== "Escape" || event.defaultPrevented) {
+        return;
+      }
+      const active = findNestedActiveElement(document.activeElement);
+      if (active && active !== document.body && active.tagName !== "CANVAS") {
+        active.blur();
+      }
+      window.getSelection()?.removeAllRanges();
+    });
+  }
+
   afterStart() {
+    this.setupEscapeReleasesFocus();
     const projectName = this.fontController.metaInfo.projectName;
-    document.title = this.constructor.titlePattern(projectName);
+    this.updateDocumentTitle();
 
     const topBar = document.querySelector(".top-bar-container");
 
@@ -192,6 +225,10 @@ export class ViewController {
       // See handleInitializationError
       return;
     }
+    if (globalThis.window?.fontraDesktopHost) {
+      await this._hostedConnectionLost();
+      return;
+    }
 
     this._reconnectDialog = await dialogSetup(
       "Connection closed", // TODO: translation
@@ -230,8 +267,23 @@ export class ViewController {
     await this.reloadData(reloadPattern);
   }
 
+  // Desktop: notify and leave the page; the host handles recovery, and a reload would drop unsent edits.
+  async _hostedConnectionLost() {
+    this._ignoreClose = true;
+    await dialog(
+      "Connection closed", // TODO: translation
+      "The connection to the Fontra server closed. Edits the server had not " +
+        "yet confirmed may be lost. Close this view and reopen the project.",
+      [{ title: "OK", resultValue: "ok" }]
+    );
+  }
+
   async handleRemoteError(event) {
     console.log("remote error", event);
+    if (globalThis.window?.fontraDesktopHost) {
+      await this._hostedConnectionLost();
+      return;
+    }
     await dialog(
       "Connection problem", // TODO: translation
       `There was a problem with the connection to the server.
@@ -243,6 +295,10 @@ export class ViewController {
 
   async handleInitializationError(error) {
     this._ignoreClose = true;
+    if (globalThis.window?.fontraDesktopHost) {
+      // The desktop host offers Retry/Close for a failed open.
+      return;
+    }
     await dialog(
       "Initialization problem", // TODO: translation
       `There was a problem loading the data:\n\n${error}`,

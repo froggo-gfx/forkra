@@ -28,30 +28,45 @@ if (typeof process !== "undefined") {
 
 glyphDataCSV = glyphDataCSV.replaceAll("\r\n", "\n");
 
-let glyphData;
-let glyphDataByName = new Map();
-let glyphDataByCodePoint = new Map();
+// Rows are parsed lazily: the table has ~34,000 rows and a view looks up a few hundred.
+let attributeNames;
+let rowsByName;
+let rowsByCodePoint;
 
 function parseGlyphDataCSV() {
-  if (glyphData) {
+  if (rowsByName) {
     return;
   }
   const [license, data] = glyphDataCSV.split("\n\n");
-  glyphData = [];
   const lines = data.split("\n");
   const header = lines.shift();
 
-  const attributeNames = header.split(";");
-  assert((attributeNames[0] = "unicode"));
-  assert((attributeNames[1] = "name"));
+  attributeNames = header.split(";");
+  assert(attributeNames[0] === "unicode");
+  assert(attributeNames[1] === "name");
 
+  rowsByName = new Map();
+  rowsByCodePoint = new Map();
   for (const line of lines) {
     if (!line) {
       // skip blank line
       continue;
     }
-    const fields = line.split(";");
+    const nameStart = line.indexOf(";") + 1;
+    const name = line.slice(nameStart, line.indexOf(";", nameStart));
+    assert(name);
+    const row = { line, info: undefined };
+    rowsByName.set(name, row);
+    const unicode = nameStart > 1 ? parseInt(line.slice(0, nameStart - 1), 16) : 0;
+    if (unicode) {
+      rowsByCodePoint.set(unicode, row);
+    }
+  }
+}
 
+function rowInfo(row) {
+  if (row && row.info === undefined) {
+    const fields = row.line.split(";");
     const glyphInfo = {};
     for (const [i, attrName] of enumerate(attributeNames)) {
       const fieldValue = fields[i];
@@ -60,19 +75,16 @@ function parseGlyphDataCSV() {
           attrName === "unicode" ? parseInt(fieldValue, 16) : fieldValue;
       }
     }
-    glyphData.push(glyphInfo);
-    assert(glyphInfo.name);
-    glyphDataByName.set(glyphInfo.name, glyphInfo);
-    if (glyphInfo.unicode) {
-      glyphDataByCodePoint.set(glyphInfo.unicode, glyphInfo);
-    }
+    row.info = glyphInfo;
+    row.line = undefined;
   }
+  return row?.info;
 }
 
 export function getSuggestedGlyphName(codePoint) {
   parseGlyphDataCSV();
 
-  const glyphInfo = glyphDataByCodePoint.get(codePoint);
+  const glyphInfo = rowInfo(rowsByCodePoint.get(codePoint));
   if (glyphInfo) {
     return glyphInfo.name;
   }
@@ -85,7 +97,7 @@ export function getSuggestedGlyphName(codePoint) {
 export function getCodePointFromGlyphName(glyphName) {
   parseGlyphDataCSV();
 
-  const glyphInfo = glyphDataByName.get(glyphName);
+  const glyphInfo = rowInfo(rowsByName.get(glyphName));
 
   let codePoint = null;
 
@@ -109,12 +121,12 @@ export function getCodePointFromGlyphName(glyphName) {
 
 export function getGlyphInfoFromCodePoint(codePoint) {
   parseGlyphDataCSV();
-  return glyphDataByCodePoint.get(codePoint);
+  return rowInfo(rowsByCodePoint.get(codePoint));
 }
 
 export function getGlyphInfoFromGlyphName(glyphName) {
   parseGlyphDataCSV();
-  return glyphDataByName.get(glyphName);
+  return rowInfo(rowsByName.get(glyphName));
 }
 
 export function guessGlyphPlaceholderString(codePoints, glyphName) {

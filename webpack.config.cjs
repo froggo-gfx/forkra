@@ -19,11 +19,15 @@ module.exports = (_env, argv) => {
             fontinfo: require.resolve("@fontra/views-fontinfo/fontinfo.html"),
             fontoverview:
               require.resolve("@fontra/views-fontoverview/fontoverview.html"),
+            kerning: require.resolve("@fontra/views-kerning/kerning.html"),
+            components: require.resolve("@fontra/views-components/components.html"),
           },
           js: {
             // JS output filename, relative to `output.path` Webpack option
             filename: "js/[name].[contenthash:8].js",
-            chunkFilename: "[name].chunk.js",
+            // Hash async chunk names like the entry file. Otherwise a browser keeps a
+            // stale chunk (such as the autokern worker) beside new hashed chunks.
+            chunkFilename: "js/[name].[contenthash:8].chunk.js",
           },
           css: {
             // CSS output filename, relative to `output.path` Webpack option

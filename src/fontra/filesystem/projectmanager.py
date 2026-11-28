@@ -1,4 +1,5 @@
 import argparse
+import asyncio
 import logging
 import pathlib
 from importlib import resources
@@ -71,11 +72,22 @@ class FileSystemProjectManager:
             self.singleFilePath = self.rootPath
             self.rootPath = self.rootPath.parent
         self.fontHandlers: dict[str, FontHandler] = {}
+        # Handlers stay listed until their close finishes; a reopen meanwhile waits.
+        self._closingHandlers: dict[str, asyncio.Task] = {}
+        self._openingHandlers: dict[str, asyncio.Future] = {}
         self.exportManager = exportManager
         self.projectOpenListener = projectOpenListener
 
     async def aclose(self) -> None:
-        for fontHandler in self.fontHandlers.values():
+        # Snapshot: closing removes entries.
+        handlers = list(self.fontHandlers.items())
+        closingTasks = list(self._closingHandlers.values())
+        if closingTasks:
+            # No return_exceptions, so failures reach the caller.
+            await asyncio.gather(*closingTasks)
+        for projectIdentifier, fontHandler in handlers:
+            if self.fontHandlers.get(projectIdentifier) is not fontHandler:
+                continue  # already closed by closeFontHandler in the meantime
             await fontHandler.aclose()
 
     async def authorize(self, request: web.Request) -> str:
@@ -92,34 +104,67 @@ class FileSystemProjectManager:
     async def getRemoteSubject(
         self, projectIdentifier: str, token: str, readOnly: bool = False
     ) -> FontHandler:
+        # Never hand a closing handler to a new connection.
+        closingTask = self._closingHandlers.get(projectIdentifier)
+        if closingTask is not None:
+            try:
+                await closingTask
+            except Exception:
+                logger.exception(
+                    f"closing FontHandler for '{projectIdentifier}' failed; "
+                    "it is still open"
+                )
         fontHandler = self.fontHandlers.get(projectIdentifier)
         if fontHandler is None:
-            projectPath = self._getProjectPath(projectIdentifier)
-            if projectPath is None:
-                raise FileNotFoundError(projectPath)
-            backend = getFileSystemBackend(projectPath)
+            # Concurrent callers share one opening; the view may join one started ahead of it.
+            opening = self._openingHandlers.get(projectIdentifier)
+            if opening is None:
+                opening = asyncio.ensure_future(
+                    self._openFontHandler(projectIdentifier, readOnly)
+                )
+                self._openingHandlers[projectIdentifier] = opening
+                opening.add_done_callback(
+                    lambda _: self._openingHandlers.pop(projectIdentifier, None)
+                )
+            fontHandler = await asyncio.shield(opening)
+        return fontHandler
 
-            async def closeFontHandler():
-                logger.info(f"closing FontHandler for '{projectIdentifier}'")
-                del self.fontHandlers[projectIdentifier]
-                assert fontHandler is not None
-                await fontHandler.aclose()
-                if self.projectOpenListener is not None:
-                    self.projectOpenListener.projectClosed(projectIdentifier)
+    async def _openFontHandler(
+        self, projectIdentifier: str, readOnly: bool
+    ) -> FontHandler:
+        fontHandler: FontHandler | None = None
+        projectPath = self._getProjectPath(projectIdentifier)
+        if projectPath is None:
+            raise FileNotFoundError(projectIdentifier)
+        # In a thread, so the server keeps answering.
+        backend = await asyncio.to_thread(getFileSystemBackend, projectPath)
 
-            logger.info(f"new FontHandler for '{projectIdentifier}'")
-            fontHandler = FontHandler(
-                backend=backend,
-                projectIdentifier=fspath(projectPath),
-                metaInfoProvider=self,
-                exportManager=self.exportManager,
-                readOnly=self.readOnly or readOnly,
-                allConnectionsClosedCallback=closeFontHandler,
-            )
-            await fontHandler.startTasks()
-            self.fontHandlers[projectIdentifier] = fontHandler
+        async def closeFontHandler():
+            logger.info(f"closing FontHandler for '{projectIdentifier}'")
+            assert fontHandler is not None
+            closeTask = asyncio.ensure_future(fontHandler.aclose())
+            self._closingHandlers[projectIdentifier] = closeTask
+            try:
+                await closeTask
+            finally:
+                self._closingHandlers.pop(projectIdentifier, None)
+            del self.fontHandlers[projectIdentifier]
             if self.projectOpenListener is not None:
-                self.projectOpenListener.projectOpened(projectIdentifier)
+                self.projectOpenListener.projectClosed(projectIdentifier)
+
+        logger.info(f"new FontHandler for '{projectIdentifier}'")
+        fontHandler = FontHandler(
+            backend=backend,
+            projectIdentifier=fspath(projectPath),
+            metaInfoProvider=self,
+            exportManager=self.exportManager,
+            readOnly=self.readOnly or readOnly,
+            allConnectionsClosedCallback=closeFontHandler,
+        )
+        await fontHandler.startTasks()
+        self.fontHandlers[projectIdentifier] = fontHandler
+        if self.projectOpenListener is not None:
+            self.projectOpenListener.projectOpened(projectIdentifier)
         return fontHandler
 
     def _getProjectPath(self, path: str) -> PathLike | None:
